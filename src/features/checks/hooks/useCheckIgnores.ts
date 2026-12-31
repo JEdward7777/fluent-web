@@ -1,6 +1,12 @@
-import { useMemo } from 'react';
+import { useId, useMemo } from 'react';
 
-import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  skipToken,
+  useMutation,
+  useMutationState,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { toast } from 'sonner';
 
 import type { ProjectItem } from '@/lib/types';
@@ -22,21 +28,17 @@ export function useCheckIgnores(
   const queryClient = useQueryClient();
   const queryKey = ['check-ignores', userId, projectId];
   const mutationKey = ['change-check-ignore', userId, projectId];
-  const { data, isFetchedAfterMount, isSuccess, isError } = useQuery<IgnoreSnapshot>({
-    queryKey,
+  const visit = useId();
+  // A previous chapter's write can acknowledge while this visit's read is still pending.
+  // Use a separate read key so write acknowledgments cannot mark the visit ready.
+  const read = useQuery({
+    queryKey: ['check-ignores-read', userId, projectId, projectUnitId, visit],
     queryFn: ({ signal }) => readCheckIgnores(projectUnitId, signal),
     enabled,
+    gcTime: 0,
     retry: false,
-    refetchOnMount: 'always',
-    // A GET-equivalent request can finish after a newer mutation has been acknowledged.
-    structuralSharing: (previous, next) => {
-      const previousSnapshot = previous as IgnoreSnapshot | undefined;
-      const receivedSnapshot = next as IgnoreSnapshot;
-      return previousSnapshot && previousSnapshot.revision > receivedSnapshot.revision
-        ? previousSnapshot
-        : receivedSnapshot;
-    },
   });
+  const { data: latestWrite } = useQuery<IgnoreSnapshot>({ queryKey, queryFn: skipToken });
   const { mutate } = useMutation({
     mutationKey,
     scope: { id: JSON.stringify(mutationKey) },
@@ -52,16 +54,19 @@ export function useCheckIgnores(
   });
   // Rebase uncommitted commands on the latest server snapshot. A failed command drops out
   // of the list without undoing previously confirmed changes or other optimistic commands.
-  const ready = enabled && isFetchedAfterMount && isSuccess;
+  const ready = enabled && read.isSuccess;
+  // A background read can finish after a newer write acknowledgment.
+  const data =
+    latestWrite && latestWrite.revision > (read.data?.revision ?? -1) ? latestWrite : read.data;
   const resolve = useMemo(
-    () => indexCheckIgnores(ready ? pending.reduce(applyIgnoreChange, data.rules) : []),
+    () => indexCheckIgnores(ready && data ? pending.reduce(applyIgnoreChange, data.rules) : []),
     [data, pending, ready]
   );
 
   return {
     ready,
-    isPending: enabled && !ready && !isError,
-    isError: enabled && isError,
+    isPending: enabled && !ready && !read.isError,
+    isError: enabled && read.isError,
     resolve,
     change: mutate,
   };

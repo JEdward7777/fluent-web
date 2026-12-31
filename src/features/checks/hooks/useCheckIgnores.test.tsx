@@ -106,7 +106,7 @@ it('keeps the newer revision when a background read finishes after a mutation', 
 
   const { result, client } = setup();
   await waitFor(() => expect(result.current.ready).toBe(true));
-  const refetch = client.refetchQueries({ queryKey });
+  const refetch = client.refetchQueries({ queryKey: ['check-ignores-read'] });
   await waitFor(() => expect(reads).toBe(2));
   act(() =>
     result.current.change({ check: second.check, orig: second.orig, action: 'ignore_project' })
@@ -128,4 +128,59 @@ it('keeps one user’s project snapshot out of another user’s view', async () 
   await waitFor(() => expect(result.current.ready).toBe(true));
   expect(result.current.resolve(second).reason).toBeNull();
   expect(client.getQueryData(queryKey)).toEqual(persisted);
+});
+
+it('requires a successful read when a previous visit’s delayed write acknowledges during reopening', async () => {
+  let releaseWrite = () => {};
+  let releaseRead = () => {};
+  const heldWrite = new Promise<void>(resolve => {
+    releaseWrite = resolve;
+  });
+  const heldRead = new Promise<void>(resolve => {
+    releaseRead = resolve;
+  });
+  const current = {
+    revision: 2,
+    rules: [
+      ...persisted.rules,
+      { check: first.check, orig: first.orig, snt_id: null, verdict: 'ignore' },
+    ],
+  };
+  let writes = 0;
+  let reads = 0;
+  server.use(
+    http.post(`${path}/query`, async () => {
+      if (++reads === 1) return HttpResponse.json(empty);
+      await heldRead;
+      return HttpResponse.json(current);
+    }),
+    http.patch(path, async () => {
+      writes++;
+      await heldWrite;
+      return HttpResponse.json(persisted);
+    })
+  );
+
+  const previous = setup();
+  await waitFor(() => expect(previous.result.current.ready).toBe(true));
+  act(() =>
+    previous.result.current.change({
+      check: second.check,
+      orig: second.orig,
+      action: 'ignore_project',
+    })
+  );
+  await waitFor(() => expect(writes).toBe(1));
+  previous.unmount();
+
+  const next = setup(previous.client);
+  await waitFor(() => expect(reads).toBe(2));
+  releaseWrite();
+  await waitFor(() => expect(previous.client.getQueryData(queryKey)).toEqual(persisted));
+  expect(next.result.current.ready).toBe(false);
+  expect(next.result.current.isPending).toBe(true);
+
+  releaseRead();
+  await waitFor(() => expect(next.result.current.ready).toBe(true));
+  expect(next.result.current.resolve(first).reason).toBe('project');
 });
