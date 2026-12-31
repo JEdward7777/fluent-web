@@ -9,7 +9,7 @@ import type { ProjectItem } from '@/lib/types';
 import { server } from '@/test/msw/server';
 import { act, createTestQueryClient, renderHook, waitFor } from '@/test/render';
 
-import { corpusRefreshTime, useCorpusChecks } from './useCorpusChecks';
+import { corpusRefreshDelay, useCorpusChecks } from './useCorpusChecks';
 
 import type { CorpusRequest } from '../corpus-checks';
 
@@ -25,15 +25,16 @@ const props = {
   saveCounter: 0,
 };
 const completed = '2026-12-29T00:00:00Z';
+const serverNow = '2026-12-29T00:30:00Z';
 const initial = {
   published: null,
   preview: null,
-  automatic: { pending: true, due_at: new Date(0).toISOString() },
+  automatic: { pending: true, due_at: new Date(0).toISOString(), server_now: serverNow },
 };
 const scanned = {
   published: { completed_at: completed, insufficient_text: true, verses: [], findings: [] },
   preview: null,
-  automatic: { pending: false, due_at: null },
+  automatic: { pending: false, due_at: null, server_now: serverNow },
 };
 const defer = () => {
   let release = () => {};
@@ -113,19 +114,15 @@ describe('project corpus scheduling', () => {
     expect(second.result.current.panel?.insufficient).toBe(true);
   });
 
-  it('adds a project stagger after an elapsed interval on save and runs overdue resumes immediately', () => {
+  it('uses the server interval regardless of the client clock', () => {
     const now = 20_000;
-    const future = 30_000;
-    expect(corpusRefreshTime(0, 9, now, true)).toBe(now);
-    expect(corpusRefreshTime(10_000, 9, now, true)).toBe(now);
-    expect(corpusRefreshTime(10_000, 9, now, false)).toBeGreaterThan(now);
-    expect(corpusRefreshTime(10_000, 9, now, false)).toBeLessThanOrEqual(now + 5000);
-    expect(corpusRefreshTime(future, 9, now, false)).toBe(
-      corpusRefreshTime(future, 9, 21_000, false)
-    );
-    expect(corpusRefreshTime(future, 9, now, false)).not.toBe(
-      corpusRefreshTime(future, 10, now, false)
-    );
+    expect(corpusRefreshDelay(0, 9, now, true)).toBe(0);
+    expect(corpusRefreshDelay(10_000, 9, now, true)).toBe(0);
+    const stagger = corpusRefreshDelay(10_000, 9, now, false);
+    expect(stagger).toBeGreaterThan(0);
+    expect(stagger).toBeLessThan(5000);
+    expect(corpusRefreshDelay(30_000, 9, now, false)).toBe(10_000 + stagger);
+    expect(corpusRefreshDelay(30_000, 10, now, false)).not.toBe(10_000 + stagger);
   });
 
   it('resumes an overdue project using deployment checks even when locally forced off', async () => {
@@ -144,7 +141,7 @@ describe('project corpus scheduling', () => {
           dirty
             ? {
                 ...scanned,
-                automatic: { pending: true, due_at: completed },
+                automatic: { pending: true, due_at: completed, server_now: serverNow },
               }
             : scanned
         );
@@ -216,7 +213,7 @@ it.each(['save', 'resume'])('supersedes an in-flight first status read on %s', a
       if (scans.mock.calls.length) return HttpResponse.json(scanned);
       return HttpResponse.json(
         event === 'resume'
-          ? { ...scanned, automatic: { pending: true, due_at: completed } }
+          ? { ...scanned, automatic: { pending: true, due_at: completed, server_now: serverNow } }
           : initial
       );
     })
@@ -235,3 +232,40 @@ it.each(['save', 'resume'])('supersedes an in-flight first status read on %s', a
     firstRead.release();
   }
 });
+
+it.each([-30_000, 30_000])(
+  'rearms a server-confirmed early automatic response with client skew %d ms',
+  async skew => {
+    const wallClock = Date.now.bind(Date);
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => wallClock() + skew);
+    const attempts: number[] = [];
+    const overdue = {
+      ...scanned,
+      automatic: { pending: true, due_at: completed, server_now: serverNow },
+    };
+    const early = {
+      ...overdue,
+      automatic: {
+        ...overdue.automatic,
+        server_now: new Date(Date.parse(completed) - 150).toISOString(),
+      },
+    };
+    server.use(
+      http.post(url, async ({ request }) => {
+        const { action } = (await request.json()) as CorpusRequest;
+        if (action === 'automatic') attempts.push(performance.now());
+        return HttpResponse.json(
+          attempts.length === 0 ? overdue : attempts.length === 1 ? early : scanned
+        );
+      })
+    );
+    try {
+      const hook = setup();
+      await waitFor(() => expect(attempts).toHaveLength(2));
+      expect(attempts[1] - attempts[0]).toBeGreaterThanOrEqual(140);
+      await waitFor(() => expect(hook.result.current.panel?.pending).toBe(false));
+    } finally {
+      clock.mockRestore();
+    }
+  }
+);

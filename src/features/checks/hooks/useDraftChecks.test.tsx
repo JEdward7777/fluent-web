@@ -409,7 +409,7 @@ it('marks only changed rare findings awaiting refresh and reactivates exact undo
           ],
         },
         preview: null,
-        automatic: { pending: false, due_at: null },
+        automatic: { pending: false, due_at: null, server_now: '2026-12-30T21:01:00Z' },
       })
     )
   );

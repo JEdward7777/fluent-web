@@ -28,6 +28,7 @@ const corpusResponseSchema = z.object({
   automatic: z.object({
     pending: z.boolean(),
     due_at: z.string().datetime({ offset: true }).nullable(),
+    server_now: z.string().datetime({ offset: true }),
   }),
 });
 

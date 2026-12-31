@@ -21,18 +21,19 @@ interface Refresh {
   resumeRevision: number;
   saveCounter: number;
   retry?: CorpusRetry;
+  dueAt?: string;
 }
 
-export function corpusRefreshTime(
+export function corpusRefreshDelay(
   dueAt: number,
   projectId: number,
-  observedAt: number,
+  serverNow: number,
   catchUp: boolean
 ) {
   // A fixed 0–5 second offset keeps a save burst on one deadline and spreads projects out.
   const stagger = (Math.imul(projectId, 0x9e3779b1) >>> 0) % 5000;
-  if (dueAt === 0 || (catchUp && dueAt <= observedAt)) return observedAt;
-  return Math.max(dueAt, observedAt) + stagger;
+  if (dueAt === 0 || (catchUp && dueAt <= serverNow)) return 0;
+  return Math.max(0, dueAt - serverNow) + stagger;
 }
 
 export function useCorpusChecks({
@@ -101,7 +102,13 @@ export function useCorpusChecks({
       const catchUp =
         lastRead.current?.identity !== identity || lastRead.current.revision !== revision;
       lastRead.current = { identity, revision };
-      return { response, catchUp, observedAt: Date.now(), revision, saveCounter: requestedSave };
+      return {
+        response,
+        catchUp,
+        observedAt: performance.now(),
+        revision,
+        saveCounter: requestedSave,
+      };
     },
     refetchOnWindowFocus: false,
     refetchOnReconnect: 'always',
@@ -157,10 +164,23 @@ export function useCorpusChecks({
       if (attempt.controller.signal.aborted) return;
       await client.cancelQueries({ queryKey, exact: true });
       if (running.current !== attempt) return;
+      const observedAt = performance.now();
+      const { due_at: nextDue, server_now: serverNow } = response.automatic;
+      if (nextDue && nextDue === attempt.dueAt) {
+        const remaining = Date.parse(nextDue) - Date.parse(serverNow);
+        if (remaining > 0) {
+          // The server declined an early automatic attempt. Keep the same deadline eligible.
+          lastAutomatic.current = undefined;
+          schedule.current = {
+            key: JSON.stringify([attempt.identity, nextDue, attempt.resumeRevision]),
+            deadline: observedAt + Math.max(10, remaining),
+          };
+        }
+      }
       client.setQueryData(queryKey, {
         response,
         catchUp: false,
-        observedAt: Date.now(),
+        observedAt,
         revision: attempt.resumeRevision,
         saveCounter: attempt.saveCounter,
       });
@@ -190,19 +210,21 @@ export function useCorpusChecks({
     if (schedule.current?.key !== scheduleKey) {
       schedule.current = {
         key: scheduleKey,
-        deadline: corpusRefreshTime(
-          Date.parse(dueAt),
-          projectId,
-          statusRead.observedAt,
-          statusRead.catchUp
-        ),
+        deadline:
+          statusRead.observedAt +
+          corpusRefreshDelay(
+            Date.parse(dueAt),
+            projectId,
+            Date.parse(statusRead.response.automatic.server_now),
+            statusRead.catchUp
+          ),
       };
     }
     const { deadline } = schedule.current;
-    const delay = Math.min(2_147_483_647, Math.max(0, deadline - Date.now()));
+    const delay = Math.min(2_147_483_647, Math.max(0, Math.ceil(deadline - performance.now())));
     const timer = window.setTimeout(() => {
       if (running.current || document.visibilityState === 'hidden') return;
-      if (deadline > Date.now()) {
+      if (deadline > performance.now()) {
         void refetch();
         return;
       }
@@ -210,6 +232,7 @@ export function useCorpusChecks({
       const attempt = {
         identity,
         request: { ...readRequest, action: 'automatic' as const },
+        dueAt,
         controller: new AbortController(),
         resumeRevision: resumeRevision.current,
         saveCounter,
