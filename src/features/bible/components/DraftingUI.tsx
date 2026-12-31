@@ -461,6 +461,7 @@ export const DraftingUI: React.FC<DraftingUIProps> = ({
     userId: userdetail.id,
     verses,
     saveCounter,
+    checksOpen: showResources && activeLeftTab === 'checks',
     readOnly,
     occurrenceReady: occurrenceReady && !resourceStateError,
     occurrenceError: resourceStateError,

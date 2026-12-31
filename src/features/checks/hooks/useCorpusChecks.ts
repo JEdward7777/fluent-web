@@ -1,0 +1,251 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import type { ProjectItem } from '@/lib/types';
+
+import { postCorpusChecks, type CorpusRequest } from '../corpus-checks';
+import { CheckRequestError, checkRetryDelay, shouldRetryChecks } from '../passage-checks';
+
+let visits = 0;
+
+interface Refresh {
+  identity: string;
+  request: CorpusRequest;
+  controller: AbortController;
+}
+
+export function corpusRefreshTime(
+  dueAt: number,
+  projectId: number,
+  observedAt: number,
+  catchUp: boolean
+) {
+  // A fixed 0–5 second offset keeps a save burst on one deadline and spreads projects out.
+  const stagger = (Math.imul(projectId, 0x9e3779b1) >>> 0) % 5000;
+  if (dueAt === 0 || (catchUp && dueAt <= observedAt)) return observedAt;
+  return Math.max(dueAt, observedAt) + stagger;
+}
+
+export function useCorpusChecks({
+  projectItem,
+  userId,
+  selected,
+  defaults,
+  enabled,
+  checksOpen,
+  saveCounter,
+}: {
+  projectItem: ProjectItem;
+  userId: number;
+  selected: readonly string[];
+  defaults: readonly string[];
+  enabled: boolean;
+  checksOpen: boolean;
+  saveCounter: number;
+}) {
+  const [visit] = useState(() => ++visits);
+  const selectedKey = [...selected].sort().join(',');
+  const defaultsKey = [...defaults].sort().join(',');
+  const preview =
+    selected.length !== defaults.length || selected.some(selector => !defaults.includes(selector));
+  const { projectId, projectUnitId, chapterAssignmentId } = projectItem;
+  const queryKey = useMemo(
+    () =>
+      [
+        'corpus-status',
+        visit,
+        userId,
+        projectId,
+        projectUnitId,
+        chapterAssignmentId,
+        selectedKey,
+        defaultsKey,
+      ] as const,
+    [visit, userId, projectId, projectUnitId, chapterAssignmentId, selectedKey, defaultsKey]
+  );
+  const identity = JSON.stringify(queryKey);
+  const readRequest = useMemo<CorpusRequest>(
+    () => ({
+      project_unit_id: projectUnitId,
+      chapter_assignment_id: chapterAssignmentId,
+      checks: selectedKey ? selectedKey.split(',') : [],
+      action: 'read',
+    }),
+    [projectUnitId, chapterAssignmentId, selectedKey]
+  );
+
+  const client = useQueryClient();
+  const running = useRef<Refresh>();
+  const lastAutomatic = useRef<string>();
+  const resumeRevision = useRef(0);
+  const lastRead = useRef<{ identity: string; revision: number }>();
+  const schedule = useRef<{ key: string; deadline: number }>();
+  const available = enabled && (selected.length > 0 || defaults.length > 0);
+  const status = useQuery({
+    queryKey,
+    enabled: available,
+    queryFn: async ({ signal }) => {
+      const response = await postCorpusChecks(readRequest, signal);
+      signal.throwIfAborted();
+      const revision = resumeRevision.current;
+      const catchUp =
+        lastRead.current?.identity !== identity || lastRead.current.revision !== revision;
+      lastRead.current = { identity, revision };
+      return { response, catchUp, observedAt: Date.now(), revision };
+    },
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: 'always',
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
+  });
+  const { data: statusRead, refetch } = status;
+  const data = statusRead?.response;
+
+  useEffect(() => {
+    if (!available) return;
+    const onResume = () => {
+      if (document.visibilityState === 'hidden') return;
+      resumeRevision.current += 1;
+      void refetch();
+    };
+    window.addEventListener('focus', onResume);
+    document.addEventListener('visibilitychange', onResume);
+    return () => {
+      window.removeEventListener('focus', onResume);
+      document.removeEventListener('visibilitychange', onResume);
+      if (running.current?.identity === identity) {
+        running.current.controller.abort();
+        running.current = undefined;
+      }
+    };
+  }, [available, identity, refetch]);
+
+  useEffect(() => {
+    if (available && saveCounter > 0) void refetch();
+  }, [available, refetch, saveCounter]);
+
+  const refresh = useMutation({
+    mutationFn: ({ request, controller }: Refresh) => {
+      controller.signal.throwIfAborted();
+      return postCorpusChecks(request, controller.signal);
+    },
+    retry: shouldRetryChecks,
+    retryDelay: checkRetryDelay,
+    onSuccess: async (response, attempt) => {
+      if (attempt.controller.signal.aborted) return;
+      await client.cancelQueries({ queryKey, exact: true });
+      if (running.current !== attempt) return;
+      client.setQueryData(queryKey, {
+        response,
+        catchUp: false,
+        observedAt: Date.now(),
+        revision: resumeRevision.current,
+      });
+      // Saves made while the scan was running may need another check.
+      void client.invalidateQueries({ queryKey, exact: true });
+    },
+    onSettled: (_response, _error, attempt) => {
+      if (running.current === attempt) running.current = undefined;
+    },
+  });
+  const { mutate } = refresh;
+  const dueAt = data?.automatic.due_at;
+  const hasPublished = Boolean(data?.published);
+  const canTriggerInitial = checksOpen || saveCounter > 0;
+  useEffect(() => {
+    if (!available || !dueAt || !statusRead) {
+      schedule.current = undefined;
+      return;
+    }
+    if (!hasPublished && !canTriggerInitial) return;
+    // A resumed editor must read the current project before scheduling from cached status.
+    if (statusRead.revision !== resumeRevision.current) return;
+    const attemptKey = JSON.stringify([identity, dueAt, saveCounter, statusRead.revision]);
+    if (lastAutomatic.current === attemptKey) return;
+    const scheduleKey = JSON.stringify([identity, dueAt, statusRead.revision]);
+    if (schedule.current?.key !== scheduleKey) {
+      schedule.current = {
+        key: scheduleKey,
+        deadline: corpusRefreshTime(
+          Date.parse(dueAt),
+          projectId,
+          statusRead.observedAt,
+          statusRead.catchUp
+        ),
+      };
+    }
+    const { deadline } = schedule.current;
+    const delay = Math.min(2_147_483_647, Math.max(0, deadline - Date.now()));
+    const timer = window.setTimeout(() => {
+      if (running.current || document.visibilityState === 'hidden') return;
+      if (deadline > Date.now()) {
+        void refetch();
+        return;
+      }
+      lastAutomatic.current = attemptKey;
+      const attempt = {
+        identity,
+        request: { ...readRequest, action: 'automatic' as const },
+        controller: new AbortController(),
+      };
+      running.current = attempt;
+      mutate(attempt);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [
+    available,
+    canTriggerInitial,
+    dueAt,
+    hasPublished,
+    identity,
+    mutate,
+    projectId,
+    readRequest,
+    refetch,
+    refresh.isPending,
+    saveCounter,
+    statusRead,
+  ]);
+
+  const attempt = refresh.variables;
+  const activeRefresh = attempt?.identity === identity ? refresh : undefined;
+  const displayRefresh =
+    !preview || attempt?.request.action === 'manual' ? activeRefresh : undefined;
+  const accessDenied = [status.error, activeRefresh?.error].some(
+    error => error instanceof CheckRequestError && [401, 403, 404].includes(error.status)
+  );
+  const chapter =
+    available && selected.length && !accessDenied
+      ? preview
+        ? data?.preview
+        : data?.published
+      : null;
+  return {
+    chapter,
+    panel:
+      available && selected.length
+        ? {
+            completedAt: chapter?.completed_at,
+            insufficient: chapter?.insufficient_text ?? false,
+            pending:
+              status.isPending ||
+              (displayRefresh?.isPending ?? false) ||
+              (!preview && (data?.automatic.pending ?? false)),
+            error: status.isError || (displayRefresh?.isError ?? false),
+            refreshing: activeRefresh?.isPending ?? false,
+            refresh: () => {
+              if (running.current) return;
+              const attempt = {
+                identity,
+                request: { ...readRequest, action: 'manual' as const },
+                controller: new AbortController(),
+              };
+              running.current = attempt;
+              mutate(attempt);
+            },
+          }
+        : undefined,
+  };
+}

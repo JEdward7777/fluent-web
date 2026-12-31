@@ -6,6 +6,7 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from '@/components/ui/accordion';
+import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import { Slider } from '@/components/ui/slider';
@@ -24,6 +25,15 @@ export interface ChecksPanelProps {
   resolved: ResolvedFindings;
   selectors?: readonly string[];
   passageRows?: readonly PassageFindingRow[];
+  awaitingRows?: readonly PassageFindingRow[];
+  corpus?: {
+    completedAt?: string;
+    insufficient: boolean;
+    pending: boolean;
+    error: boolean;
+    refreshing: boolean;
+    refresh: () => void;
+  };
   ignoredPassageRows?: readonly PassageFindingRow[];
   resolvePassageIgnore?: ResolveCheckIgnore;
   onPassageIgnore?: (row: PassageFindingRow, action: IgnoreAction) => void;
@@ -49,7 +59,10 @@ const verseHeading = (id: string) => {
   return id.includes(':') && /^\d+(?:-\d+)?$/.test(verse) ? `Verse ${verse}` : id;
 };
 const verseNumber = (id: string) => Number.parseInt(id.split(':').at(-1) ?? '', 10) || Infinity;
-const rowVerse = ({ row }: Row) => row.finding.snt_id;
+const rowVerse = (entry: Row) =>
+  entry.kind === 'passage'
+    ? (entry.row.verseReference ?? entry.row.finding.snt_id)
+    : entry.row.finding.snt_id;
 const rowSelector = (entry: Row) =>
   entry.kind === 'repeated' ? REPEATED_WORDS_SELECTOR : entry.row.finding.selector;
 const rowCheck = (entry: Row) =>
@@ -127,6 +140,8 @@ export function ChecksPanel(props: ChecksPanelProps) {
     resolved,
     passageRows = [],
     ignoredPassageRows = [],
+    awaitingRows = [],
+    corpus,
     isError,
     isPending,
     minimumSeverity,
@@ -137,7 +152,7 @@ export function ChecksPanel(props: ChecksPanelProps) {
   const layout = layoutChoice ?? (props.selectors?.length ? 'verse' : 'check');
   const active: Row[] = [
     ...resolved.active.map(row => ({ kind: 'repeated' as const, row })),
-    ...passageRows.map(row => ({ kind: 'passage' as const, row })),
+    ...[...passageRows, ...awaitingRows].map(row => ({ kind: 'passage' as const, row })),
   ];
   const inactive: Row[] = [
     ...resolved.inactive.map(row => ({ kind: 'repeated' as const, row })),
@@ -166,6 +181,41 @@ export function ChecksPanel(props: ChecksPanelProps) {
             </select>
           </label>
         )}
+        {corpus && (
+          <div className='mb-2 space-y-1'>
+            <div className='flex items-center justify-between gap-2'>
+              <p className='text-muted-foreground text-sm'>
+                Last corpus refresh{' '}
+                {corpus.completedAt ? (
+                  <time dateTime={corpus.completedAt}>
+                    {new Date(corpus.completedAt).toLocaleString()}
+                  </time>
+                ) : (
+                  '—'
+                )}
+              </p>
+              <Button
+                disabled={corpus.refreshing}
+                size='sm'
+                type='button'
+                variant='outline'
+                onClick={corpus.refresh}
+              >
+                Refresh checks
+              </Button>
+            </div>
+            {corpus.pending && !corpus.error && (
+              <p className='text-sm' role='status'>
+                Corpus refresh pending
+              </p>
+            )}
+            {corpus.error && (
+              <p className='text-sm text-red-500' role='alert'>
+                Corpus checks failed to refresh
+              </p>
+            )}
+          </div>
+        )}
         {isPending && (
           <p className='mb-2 text-sm' role='status'>
             Checking…
@@ -176,10 +226,21 @@ export function ChecksPanel(props: ChecksPanelProps) {
             Checks failed to refresh
           </p>
         )}
-        {!isPending && !isError && active.length === 0 && !showingIgnored && (
-          <p className='py-4 text-center text-sm font-bold'>No issues found</p>
-        )}
+        {!isPending &&
+          !isError &&
+          active.length === 0 &&
+          !showingIgnored &&
+          (!corpus ||
+            (corpus.completedAt && !corpus.pending && !corpus.error && !corpus.insufficient)) && (
+            <p className='py-4 text-center text-sm font-bold'>No issues found</p>
+          )}
         <FindingGroups key={layout} layout={layout} props={props} rows={active} />
+        {corpus?.insufficient && (
+          <div className='mb-2 rounded-lg border p-2 text-sm'>
+            <h4 className='font-bold'>Character · Rare</h4>
+            <p>Insufficient text</p>
+          </div>
+        )}
         {inactive.length > 0 && (
           <div className='mt-3 flex items-center gap-2 border-t pt-3'>
             <Switch

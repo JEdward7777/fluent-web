@@ -20,10 +20,10 @@ export function correctionFor(
   bookCode: string,
   chapterNumber: number
 ): PassageCorrection | null {
-  const { finding, checkedText } = row;
+  const { finding, checkedText, verseReference } = row;
   const option = finding.action_menu.at(optionIndex);
   const span = verifiedSpan(checkedText, finding);
-  const verseNumber = verseNumberFor(finding.snt_id, bookCode, chapterNumber);
+  const verseNumber = verseNumberFor(verseReference ?? finding.snt_id, bookCode, chapterNumber);
   if (
     verseNumber === null ||
     !span ||
@@ -61,22 +61,19 @@ export function correctedText(text: string, correction: PassageCorrection): stri
   return text.slice(0, span.start) + substitute + text.slice(span.end);
 }
 
+function isEditable(textarea: HTMLTextAreaElement) {
+  return textarea.isConnected && !textarea.readOnly && !textarea.disabled;
+}
+
 export function correctTextarea(
   textarea: HTMLTextAreaElement,
   correction: PassageCorrection
 ): boolean {
-  if (
-    !textarea.isConnected ||
-    textarea.readOnly ||
-    textarea.disabled ||
-    correctedText(textarea.value, correction) === null
-  )
-    return false;
+  if (!isEditable(textarea) || correctedText(textarea.value, correction) === null) return false;
   textarea.focus({ preventScroll: true });
   if (
     textarea.ownerDocument.activeElement !== textarea ||
-    textarea.readOnly ||
-    textarea.disabled ||
+    !isEditable(textarea) ||
     correctedText(textarea.value, correction) === null
   )
     return false;

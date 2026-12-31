@@ -10,6 +10,7 @@ import { matchingVerseTexts, passageHighlights, selectPassageFindings } from '..
 
 import { useCheckIgnores } from './useCheckIgnores';
 import { REPEATED_WORDS_SELECTOR, useCheckSelection } from './useCheckSelection';
+import { useCorpusChecks } from './useCorpusChecks';
 import { useMinimumSeverity } from './useMinimumSeverity';
 import { usePassageChecks } from './usePassageChecks';
 import { useRepeatedWordHighlights } from './useRepeatedWordHighlights';
@@ -29,6 +30,7 @@ export function useDraftChecks({
   userId,
   verses,
   saveCounter,
+  checksOpen = false,
   readOnly,
   legacyEnabled: legacyFlag,
   repeatedWordsOverride,
@@ -41,6 +43,7 @@ export function useDraftChecks({
   userId: number;
   verses: CheckVerseInput[];
   saveCounter: number;
+  checksOpen?: boolean;
   readOnly: boolean;
   legacyEnabled: boolean;
   repeatedWordsOverride?: boolean;
@@ -91,7 +94,9 @@ export function useDraftChecks({
   } = useCheckIgnores(
     userId,
     projectItem,
-    !readOnly && selection.passage.some(selector => selector !== REPEATED_WORDS_SELECTOR)
+    !readOnly &&
+      (selection.corpus.length > 0 ||
+        selection.passage.some(selector => selector !== REPEATED_WORDS_SELECTOR))
   );
   const passage = usePassageChecks({
     projectItem,
@@ -100,6 +105,16 @@ export function useDraftChecks({
     checks: selection.passage,
     saveCounter,
     enabled: allowed,
+  });
+
+  const corpus = useCorpusChecks({
+    projectItem,
+    userId,
+    selected: selection.corpus,
+    defaults: selection.publishedCorpus,
+    enabled: !readOnly,
+    checksOpen,
+    saveCounter,
   });
 
   const legacyData = legacyEnabled ? legacy.data : undefined;
@@ -120,6 +135,26 @@ export function useDraftChecks({
     () => selectPassageFindings(passage.data?.result.findings ?? [], checked, null),
     [checked, passage.data]
   );
+  const corpusRows = useMemo(() => {
+    if (!allowed || !corpus.chapter || corpus.chapter.insufficient_text) return [];
+    const texts = new Map<string, string>();
+    const references = new Map<string, string>();
+    const verified = new Set<string>();
+    const findings = corpus.chapter.findings.map(
+      ({ verse_number: verseNumber, checked_text: checkedText, finding, verified: matches }) => {
+        const reference = buildSntId(projectItem.bookCode, projectItem.chapterNumber, verseNumber);
+        texts.set(finding.snt_id, checkedText);
+        references.set(finding.snt_id, reference);
+        if (matches && live.get(reference) === checkedText) verified.add(finding.snt_id);
+        return finding;
+      }
+    );
+    return selectPassageFindings(findings, texts, null).other.map(row => ({
+      ...row,
+      verseReference: references.get(row.finding.snt_id),
+      awaitingRefresh: !verified.has(row.finding.snt_id),
+    }));
+  }, [allowed, corpus.chapter, live, projectItem.bookCode, projectItem.chapterNumber]);
   const resolved = useResolvedFindings({
     findings: legacyData?.result?.findings ?? repeated,
     occurrenceRules: liveOccurrenceRules,
@@ -155,20 +190,23 @@ export function useDraftChecks({
   const passageRows = useMemo(() => {
     const active: PassageFindingRow[] = [];
     const ignored: PassageFindingRow[] = [];
+    const awaiting: PassageFindingRow[] = [];
     if (ignoresReady) {
-      for (const row of other) {
-        if (!currentTexts.has(row.finding.snt_id) || row.finding.severity < (severity.value ?? 0)) {
-          continue;
-        }
+      const accepted = [
+        ...other.filter(row => currentTexts.has(row.finding.snt_id)),
+        ...corpusRows,
+      ];
+      for (const row of accepted) {
+        if (row.finding.severity < (severity.value ?? 0)) continue;
         const resolution = resolvePassageIgnore(row.finding);
-        (resolution.reason ? ignored : active).push(row);
+        (resolution.reason ? ignored : row.awaitingRefresh ? awaiting : active).push(row);
       }
     }
-    return { active, ignored };
-  }, [currentTexts, other, ignoresReady, resolvePassageIgnore, severity.value]);
+    return { active, ignored, awaiting };
+  }, [corpusRows, currentTexts, other, ignoresReady, resolvePassageIgnore, severity.value]);
   const changePassageIgnore = (row: PassageFindingRow, action: IgnoreAction) => {
     const { check, orig, snt_id: sntId } = row.finding;
-    if (!ignoresReady || !check || !orig || row.spans.length === 0) return;
+    if (!ignoresReady || row.awaitingRefresh || !check || !orig || row.spans.length === 0) return;
     if (!passageRows.active.includes(row) && !passageRows.ignored.includes(row)) return;
     const target = { check, orig };
     const change: IgnoreChange =
@@ -178,7 +216,7 @@ export function useDraftChecks({
             action,
             snt_id: sntId,
             // Undo covers the whole verse identity, including matches below the cutoff.
-            legitimate: other.some(
+            legitimate: [...other, ...corpusRows].some(
               ({ finding }) =>
                 finding.snt_id === sntId &&
                 finding.check === check &&
@@ -240,7 +278,9 @@ export function useDraftChecks({
     severity,
     panel: {
       resolved: visible,
-      selectors: selection.passage,
+      selectors: [...selection.passage, ...selection.corpus],
+      corpus: corpus.panel,
+      awaitingRows: passageRows.awaiting,
       passageRows: passageRows.active,
       ignoredPassageRows: passageRows.ignored,
       resolvePassageIgnore,

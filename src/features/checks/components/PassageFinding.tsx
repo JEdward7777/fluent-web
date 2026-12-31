@@ -48,13 +48,15 @@ export function PassageFinding({
   projectName?: string;
   onIgnore?: (row: PassageFindingRow, action: IgnoreAction) => void;
 }) {
-  const { finding, checkedText, spans } = row;
+  const { finding, checkedText, spans, awaitingRefresh } = row;
   const [confirmOpen, setConfirmOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement | null>(null);
   const reason = ignore?.reason;
-  const highlightClass = cn('font-semibold', !reason && 'text-red-600');
-  const canIgnore = !!onIgnore && !!finding.check && !!finding.orig && spans.length > 0;
+  const muted = Boolean(reason ?? awaitingRefresh);
+  const highlightClass = cn('font-semibold', !muted && 'text-red-600');
+  const canIgnore =
+    !awaitingRefresh && !!onIgnore && !!finding.check && !!finding.orig && spans.length > 0;
   const start = spans.at(0)?.start;
   const end = spans.at(-1)?.end;
   const excerpt =
@@ -72,8 +74,8 @@ export function PassageFinding({
 
   return (
     <div
-      className={cn('py-2', reason && 'text-muted-foreground')}
-      data-active-finding={reason ? undefined : true}
+      className={cn('py-2', muted && 'text-muted-foreground')}
+      data-active-finding={muted ? undefined : true}
       data-testid='finding-row'
       tabIndex={-1}
     >
@@ -98,27 +100,32 @@ export function PassageFinding({
         {excerpt?.after}
         {excerpt && excerpt.truncatedEnd && ' …'}
       </p>
-      {!!finding.scripts?.length && (
+      {awaitingRefresh && <p className='mt-1 text-xs'>Awaiting refresh</p>}
+      {!awaitingRefresh && !!finding.scripts?.length && (
         <p className='text-muted-foreground mt-1 text-xs'>{finding.scripts.join(' · ')}</p>
       )}
-      {!reason && onCorrect && spans.length === 1 && finding.action_menu.length > 0 && (
-        <div className='mt-2 flex flex-wrap gap-2'>
-          {finding.action_menu.map(({ substitute, confidence }, index) => (
-            <Button
-              key={index}
-              className='h-auto whitespace-normal'
-              size='sm'
-              title={`Confidence: ${confidence}`}
-              type='button'
-              variant='outline'
-              onClick={() => onCorrect(row, index)}
-            >
-              {correctionLabel(finding.orig, substitute)}
-            </Button>
-          ))}
-        </div>
-      )}
-      {reason && <p className='mt-1 text-xs'>{ignoredScope[reason]}</p>}
+      {!awaitingRefresh &&
+        !reason &&
+        onCorrect &&
+        spans.length === 1 &&
+        finding.action_menu.length > 0 && (
+          <div className='mt-2 flex flex-wrap gap-2'>
+            {finding.action_menu.map(({ substitute, confidence }, index) => (
+              <Button
+                key={index}
+                className='h-auto whitespace-normal'
+                size='sm'
+                title={`Confidence: ${confidence}`}
+                type='button'
+                variant='outline'
+                onClick={() => onCorrect(row, index)}
+              >
+                {correctionLabel(finding.orig, substitute)}
+              </Button>
+            ))}
+          </div>
+        )}
+      {!awaitingRefresh && reason && <p className='mt-1 text-xs'>{ignoredScope[reason]}</p>}
       {canIgnore && (
         <div className='mt-2 flex flex-wrap gap-2'>
           {reason ? (

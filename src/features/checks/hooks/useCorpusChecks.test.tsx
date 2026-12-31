@@ -1,0 +1,162 @@
+import type { ReactNode } from 'react';
+
+import { QueryClientProvider } from '@tanstack/react-query';
+import { http, HttpResponse } from 'msw';
+import { describe, expect, it, vi } from 'vitest';
+
+import { config } from '@/lib/config';
+import type { ProjectItem } from '@/lib/types';
+import { server } from '@/test/msw/server';
+import { act, createTestQueryClient, renderHook, waitFor } from '@/test/render';
+
+import { corpusRefreshTime, useCorpusChecks } from './useCorpusChecks';
+
+import type { CorpusRequest } from '../corpus-checks';
+
+const url = `${config.api.url}/ai/tools/greek-room/corpus`;
+const rare = 'GreekRoom:Wildebeest:character:rare';
+const props = {
+  projectItem: { projectId: 9, projectUnitId: 7, chapterAssignmentId: 42 } as ProjectItem,
+  userId: 13,
+  selected: [rare],
+  defaults: [rare],
+  enabled: true,
+  checksOpen: false,
+  saveCounter: 0,
+};
+const completed = '2026-12-29T00:00:00Z';
+const initial = {
+  published: null,
+  preview: null,
+  automatic: { pending: true, due_at: new Date(0).toISOString() },
+};
+const scanned = {
+  published: { completed_at: completed, insufficient_text: true, verses: [], findings: [] },
+  preview: null,
+  automatic: { pending: false, due_at: null },
+};
+const defer = () => {
+  let release = () => {};
+  const promise = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  return { promise, release };
+};
+function setup(initialProps = props, queryClient = createTestQueryClient()) {
+  return renderHook(useCorpusChecks, {
+    initialProps,
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    ),
+  });
+}
+
+describe('project corpus scheduling', () => {
+  it.each(['open', 'save'])('starts the initial project scan on first %s', async trigger => {
+    const batches: CorpusRequest[] = [];
+    let saved = false;
+    server.use(
+      http.post(url, async ({ request }) => {
+        const body = (await request.json()) as CorpusRequest;
+        batches.push(body);
+        if (body.action === 'automatic') saved = true;
+        return HttpResponse.json(saved ? scanned : initial);
+      })
+    );
+    const hook = setup();
+    await waitFor(() => expect(batches).toHaveLength(1));
+    expect(batches[0].action).toBe('read');
+
+    hook.rerender({
+      ...props,
+      checksOpen: trigger === 'open',
+      saveCounter: trigger === 'save' ? 1 : 0,
+    });
+    await waitFor(() => expect(hook.result.current.panel?.completedAt).toBe(completed));
+    const automatic = batches.filter(batch => batch.action === 'automatic');
+    expect(automatic).toEqual([
+      {
+        action: 'automatic',
+        project_unit_id: 7,
+        chapter_assignment_id: 42,
+        checks: [rare],
+      },
+    ]);
+  });
+
+  it('waits for a new status read on revisit and retains the batch on a failed manual refresh', async () => {
+    const gate = defer();
+    let holdReads = false;
+    let fail = false;
+    server.use(
+      http.post(url, async ({ request }) => {
+        const { action } = (await request.json()) as CorpusRequest;
+        if (action === 'read' && holdReads) await gate.promise;
+        if (action === 'manual' && fail) return new HttpResponse(null, { status: 502 });
+        return HttpResponse.json(scanned);
+      })
+    );
+    const client = createTestQueryClient();
+    const first = setup(props, client);
+    await waitFor(() => expect(first.result.current.panel?.completedAt).toBe(completed));
+    first.unmount();
+
+    holdReads = true;
+    const second = setup(props, client);
+    expect(second.result.current.chapter).toBeUndefined();
+    gate.release();
+    await waitFor(() => expect(second.result.current.panel?.completedAt).toBe(completed));
+    fail = true;
+    act(() => second.result.current.panel?.refresh());
+    await waitFor(() => expect(second.result.current.panel?.error).toBe(true));
+    expect(second.result.current.panel?.completedAt).toBe(completed);
+    expect(second.result.current.panel?.insufficient).toBe(true);
+  });
+
+  it('adds a project stagger after an elapsed interval on save and runs overdue resumes immediately', () => {
+    const now = 20_000;
+    const future = 30_000;
+    expect(corpusRefreshTime(0, 9, now, true)).toBe(now);
+    expect(corpusRefreshTime(10_000, 9, now, true)).toBe(now);
+    expect(corpusRefreshTime(10_000, 9, now, false)).toBeGreaterThan(now);
+    expect(corpusRefreshTime(10_000, 9, now, false)).toBeLessThanOrEqual(now + 5000);
+    expect(corpusRefreshTime(future, 9, now, false)).toBe(
+      corpusRefreshTime(future, 9, 21_000, false)
+    );
+    expect(corpusRefreshTime(future, 9, now, false)).not.toBe(
+      corpusRefreshTime(future, 10, now, false)
+    );
+  });
+
+  it('resumes an overdue project using deployment checks even when locally forced off', async () => {
+    const scans = vi.fn();
+    const reads = vi.fn();
+    let dirty = false;
+    server.use(
+      http.post(url, async ({ request }) => {
+        const { action } = (await request.json()) as CorpusRequest;
+        if (action === 'read') reads();
+        if (action === 'automatic') {
+          scans();
+          dirty = false;
+        }
+        return HttpResponse.json(
+          dirty
+            ? {
+                ...scanned,
+                automatic: { pending: true, due_at: completed },
+              }
+            : scanned
+        );
+      })
+    );
+    const hook = setup({ ...props, selected: [] });
+    await waitFor(() => expect(reads).toHaveBeenCalledTimes(1));
+    dirty = true;
+    await act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await waitFor(() => expect(scans).toHaveBeenCalledTimes(1));
+    expect(hook.result.current.panel).toBeUndefined();
+  });
+});

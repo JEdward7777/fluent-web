@@ -46,6 +46,8 @@ export interface PassageFindingRow {
   finding: CheckFinding;
   checkedText: string;
   spans: TextSpan[];
+  verseReference?: string;
+  awaitingRefresh?: boolean;
 }
 
 /** Every verse, including clean ones, keeps its identity in the response snapshot. */
@@ -135,8 +137,8 @@ export function passageHighlights(
   bookCode: string,
   chapterNumber: number
 ): PassageHighlight[] {
-  return rows.flatMap(({ key, finding, checkedText, spans }) => {
-    const verseNumber = verseNumberFor(finding.snt_id, bookCode, chapterNumber);
+  return rows.flatMap(({ key, finding, checkedText, spans, verseReference }) => {
+    const verseNumber = verseNumberFor(verseReference ?? finding.snt_id, bookCode, chapterNumber);
     if (verseNumber === null) return [];
     return spans.map((span, index) => ({
       key: `${key}/${index}`,

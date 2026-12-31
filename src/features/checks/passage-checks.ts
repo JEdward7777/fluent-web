@@ -7,7 +7,7 @@ import type { VerseInput } from './checks.types';
 const offset = z.number().int().nonnegative();
 const spans = z.array(z.tuple([offset, offset]));
 const severity = z.number().min(0).max(1);
-const findingSchema = z
+export const findingSchema = z
   .object({
     selector: z.string(),
     check: z.string().min(1),
@@ -58,12 +58,12 @@ export interface PassageCheckRequest {
   verses: VerseInput[];
 }
 
-export class PassageCheckError extends Error {
+export class CheckRequestError extends Error {
   constructor(
     public readonly status: number,
     public readonly retryAfterMs: number
   ) {
-    super(`Failed to run passage checks (HTTP ${status})`);
+    super(`Failed to run checks (HTTP ${status})`);
   }
 }
 
@@ -73,6 +73,24 @@ export function retryAfterMs(header: string | null, now = Date.now()) {
   if (/^\d+$/.test(value)) return Number(value) * 1000;
   const date = Date.parse(value);
   return Number.isFinite(date) ? Math.max(0, date - now) : 0;
+}
+
+const CHECK_RETRY_JITTER_MS = 250;
+
+export function shouldRetryChecks(failures: number, error: unknown) {
+  return (
+    failures < 3 &&
+    error instanceof CheckRequestError &&
+    error.status === 503 &&
+    error.retryAfterMs <= 2_147_483_647 - CHECK_RETRY_JITTER_MS
+  );
+}
+
+export function checkRetryDelay(attempt: number, error: unknown) {
+  return (
+    Math.max(1_000 * 2 ** attempt, error instanceof CheckRequestError ? error.retryAfterMs : 0) +
+    Math.random() * CHECK_RETRY_JITTER_MS
+  );
 }
 
 export async function postPassageChecks(request: PassageCheckRequest, signal: AbortSignal) {
@@ -85,7 +103,7 @@ export async function postPassageChecks(request: PassageCheckRequest, signal: Ab
   });
 
   if (!response.ok) {
-    throw new PassageCheckError(response.status, retryAfterMs(response.headers.get('Retry-After')));
+    throw new CheckRequestError(response.status, retryAfterMs(response.headers.get('Retry-After')));
   }
 
   return responseSchema.parse(await response.json()).result;

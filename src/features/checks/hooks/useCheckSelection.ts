@@ -116,6 +116,7 @@ export function useCheckSelection(legacyEnabled: boolean, repeatedWordsOverride?
     rows,
     passage,
     corpus,
+    publishedCorpus: query.data?.defaults.corpus ?? [],
     legacyRepeatedWords,
     enabled: (query.data == null && legacyEnabled) || passage.length > 0 || corpus.length > 0,
     minimumSeverity: query.data?.defaults.minimumSeverity ?? null,

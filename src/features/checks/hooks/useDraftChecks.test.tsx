@@ -1,8 +1,10 @@
 import type { ReactNode } from 'react';
 
+import { createHash, webcrypto } from 'node:crypto';
+
 import { QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import { config } from '@/lib/config';
 import type { ProjectItem } from '@/lib/types';
@@ -364,3 +366,80 @@ it.each([false, true])(
     expect(posts).toBe(1);
   }
 );
+
+it('marks only changed rare findings awaiting refresh and reactivates exact undo', async () => {
+  vi.stubGlobal('crypto', webcrypto);
+  const rare = 'GreekRoom:Wildebeest:character:rare';
+  const checkedText = '😀e\u0301 ø  ';
+  const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+  server.use(
+    http.get(`${url}/config/checks`, () =>
+      HttpResponse.json({
+        checks: [{ selector: rare, scope: 'corpus', available: true }],
+        defaults: { passage: [], corpus: [rare], minimumSeverity: null },
+      })
+    ),
+    http.post(`${url}/ai/tools/greek-room/ignores/query`, () =>
+      HttpResponse.json({ revision: 0, rules: [] })
+    ),
+    http.post(`${url}/ai/tools/greek-room/corpus`, () =>
+      HttpResponse.json({
+        published: {
+          completed_at: '2026-12-30T21:00:03Z',
+          insufficient_text: false,
+          verses: [
+            { verse_number: 1, text_hash: digest(checkedText) },
+            { verse_number: 2, text_hash: digest('clean') },
+          ],
+          findings: [
+            {
+              verse_number: 1,
+              checked_text: checkedText,
+              finding: {
+                selector: rare,
+                check: rare,
+                snt_id: '7:501',
+                orig: 'ø',
+                span: [[4, 5]],
+                severity: 0.6,
+                action_menu: [],
+                metadata: {},
+              },
+            },
+          ],
+        },
+        preview: null,
+        automatic: { pending: false, due_at: null },
+      })
+    )
+  );
+  const verses = [
+    { verseNumber: 1, content: checkedText },
+    { verseNumber: 2, content: 'clean' },
+  ];
+  try {
+    const hook = setup({ ...props, verses });
+    await waitFor(() => expect(hook.result.current.activeCount).toBe(1));
+    expect(hook.result.current.panel.passageRows[0].finding.snt_id).toBe('7:501');
+    expect(hook.result.current.repeatedWords.passageHighlights).toMatchObject([{ verseNumber: 1 }]);
+
+    hook.rerender({
+      ...props,
+      verses: [
+        { verseNumber: 1, content: checkedText.trimEnd() },
+        { verseNumber: 2, content: 'changed clean verse' },
+      ],
+    });
+    expect(hook.result.current.activeCount).toBe(0);
+    expect(hook.result.current.repeatedWords.passageHighlights).toEqual([]);
+    expect(hook.result.current.panel.awaitingRows).toMatchObject([
+      { checkedText, awaitingRefresh: true },
+    ]);
+
+    hook.rerender({ ...props, verses });
+    expect(hook.result.current.activeCount).toBe(1);
+    expect(hook.result.current.panel.awaitingRows).toEqual([]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

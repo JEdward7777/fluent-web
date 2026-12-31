@@ -4,14 +4,16 @@ import { useQuery } from '@tanstack/react-query';
 
 import type { ProjectItem } from '@/lib/types';
 
-import { PassageCheckError, postPassageChecks, type PassageCheckRequest } from '../passage-checks';
+import {
+  checkRetryDelay,
+  postPassageChecks,
+  shouldRetryChecks,
+  type PassageCheckRequest,
+} from '../passage-checks';
 
 import { buildSntId, type CheckVerseInput } from './useRepeatedWordsCheck';
 
 let visits = 0;
-const MAX_RETRIES = 3;
-const MAX_TIMER_DELAY_MS = 2_147_483_647;
-const JITTER_MS = 250;
 
 interface CheckRun {
   identity: string;
@@ -118,17 +120,11 @@ export function usePassageChecks({
     placeholderData: (previous, previousQuery) =>
       current && previousQuery?.queryKey[2] === current.lineage ? previous : undefined,
     retry: (failures, error) => {
-      const retry =
-        failures < MAX_RETRIES &&
-        error instanceof PassageCheckError &&
-        error.status === 503 &&
-        error.retryAfterMs <= MAX_TIMER_DELAY_MS - JITTER_MS;
+      const retry = shouldRetryChecks(failures, error);
       if (current) current.backingOff = retry;
       return retry;
     },
-    retryDelay: (attempt, error) =>
-      Math.max(1_000 * 2 ** attempt, error instanceof PassageCheckError ? error.retryAfterMs : 0) +
-      Math.random() * JITTER_MS,
+    retryDelay: checkRetryDelay,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     staleTime: Infinity,
