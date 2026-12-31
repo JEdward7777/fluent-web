@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -18,6 +18,8 @@ interface Refresh {
   identity: string;
   request: CorpusRequest;
   controller: AbortController;
+  resumeRevision: number;
+  saveCounter: number;
   retry?: CorpusRetry;
 }
 
@@ -92,13 +94,14 @@ export function useCorpusChecks({
     queryKey,
     enabled: available,
     queryFn: async ({ signal }) => {
+      const revision = resumeRevision.current;
+      const requestedSave = saveCounter;
       const response = await postCorpusChecks(readRequest, signal);
       signal.throwIfAborted();
-      const revision = resumeRevision.current;
       const catchUp =
         lastRead.current?.identity !== identity || lastRead.current.revision !== revision;
       lastRead.current = { identity, revision };
-      return { response, catchUp, observedAt: Date.now(), revision };
+      return { response, catchUp, observedAt: Date.now(), revision, saveCounter: requestedSave };
     },
     refetchOnWindowFocus: false,
     refetchOnReconnect: 'always',
@@ -107,6 +110,11 @@ export function useCorpusChecks({
     retry: false,
   });
   const { data: statusRead, refetch } = status;
+  const reread = useCallback(async () => {
+    // A normal refetch shares an in-flight first read when the cache is empty.
+    await client.cancelQueries({ queryKey, exact: true });
+    await client.refetchQueries({ queryKey, exact: true, type: 'active' });
+  }, [client, queryKey]);
   const data = statusRead?.response;
 
   useEffect(() => {
@@ -114,7 +122,7 @@ export function useCorpusChecks({
     const onResume = () => {
       if (document.visibilityState === 'hidden') return;
       resumeRevision.current += 1;
-      void refetch();
+      void reread();
     };
     window.addEventListener('focus', onResume);
     document.addEventListener('visibilitychange', onResume);
@@ -126,11 +134,11 @@ export function useCorpusChecks({
         running.current = undefined;
       }
     };
-  }, [available, identity, refetch]);
+  }, [available, identity, reread]);
 
   useEffect(() => {
-    if (available && saveCounter > 0) void refetch();
-  }, [available, refetch, saveCounter]);
+    if (available && saveCounter > 0) void reread();
+  }, [available, reread, saveCounter]);
 
   const refresh = useMutation({
     mutationFn: async (attempt: Refresh) => {
@@ -153,7 +161,8 @@ export function useCorpusChecks({
         response,
         catchUp: false,
         observedAt: Date.now(),
-        revision: resumeRevision.current,
+        revision: attempt.resumeRevision,
+        saveCounter: attempt.saveCounter,
       });
       // Saves made while the scan was running may need another check.
       void client.invalidateQueries({ queryKey, exact: true });
@@ -173,7 +182,8 @@ export function useCorpusChecks({
     }
     if (!hasPublished && !canTriggerInitial) return;
     // A resumed editor must read the current project before scheduling from cached status.
-    if (statusRead.revision !== resumeRevision.current) return;
+    if (statusRead.revision !== resumeRevision.current || statusRead.saveCounter !== saveCounter)
+      return;
     const attemptKey = JSON.stringify([identity, dueAt, saveCounter, statusRead.revision]);
     if (lastAutomatic.current === attemptKey) return;
     const scheduleKey = JSON.stringify([identity, dueAt, statusRead.revision]);
@@ -201,6 +211,8 @@ export function useCorpusChecks({
         identity,
         request: { ...readRequest, action: 'automatic' as const },
         controller: new AbortController(),
+        resumeRevision: resumeRevision.current,
+        saveCounter,
       };
       running.current = attempt;
       mutate(attempt);
@@ -249,10 +261,12 @@ export function useCorpusChecks({
             refreshing: activeRefresh?.isPending ?? false,
             refresh: () => {
               if (running.current) return;
-              const attempt = {
+              const attempt: Refresh = {
                 identity,
                 request: { ...readRequest, action: 'manual' as const },
                 controller: new AbortController(),
+                resumeRevision: resumeRevision.current,
+                saveCounter,
               };
               running.current = attempt;
               mutate(attempt);

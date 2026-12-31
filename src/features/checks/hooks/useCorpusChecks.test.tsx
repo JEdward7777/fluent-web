@@ -196,3 +196,42 @@ it('carries a contended manual refresh observation only on retries', async () =>
   await waitFor(() => expect(requests).toHaveLength(3));
   expect(requests[2].retry).toBeUndefined();
 });
+
+it.each(['save', 'resume'])('supersedes an in-flight first status read on %s', async event => {
+  const firstRead = defer();
+  const reads = vi.fn();
+  const scans = vi.fn();
+  server.use(
+    http.post(url, async ({ request }) => {
+      const { action } = (await request.json()) as CorpusRequest;
+      if (action === 'automatic') {
+        scans();
+        return HttpResponse.json(scanned);
+      }
+      reads();
+      if (reads.mock.calls.length === 1) {
+        await firstRead.promise;
+        return HttpResponse.json(scanned);
+      }
+      if (scans.mock.calls.length) return HttpResponse.json(scanned);
+      return HttpResponse.json(
+        event === 'resume'
+          ? { ...scanned, automatic: { pending: true, due_at: completed } }
+          : initial
+      );
+    })
+  );
+  const hook = setup();
+  try {
+    await waitFor(() => expect(reads).toHaveBeenCalledTimes(1));
+    if (event === 'save') hook.rerender({ ...props, saveCounter: 1 });
+    else
+      await act(() => {
+        window.dispatchEvent(new Event('focus'));
+      });
+    await waitFor(() => expect(scans).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(hook.result.current.panel?.completedAt).toBe(completed));
+  } finally {
+    firstRead.release();
+  }
+});
