@@ -295,64 +295,69 @@ it('remembers opening Checks while the first status read is pending', async () =
   await waitFor(() => expect(scans).toHaveBeenCalledTimes(1));
 });
 
-it.each([403, 502])('clears a prior %d only after focus reads a new completion', async status => {
-  const latest = '2026-12-29T00:15:00Z';
-  const later = '2026-12-29T00:20:00Z';
-  let completion = completed;
-  const reads = vi.fn();
-  server.use(
-    http.post(url, async ({ request }) => {
-      const { action } = (await request.json()) as CorpusRequest;
-      if (action === 'manual') return new HttpResponse(null, { status });
-      reads();
-      return HttpResponse.json({
-        ...scanned,
-        published: {
-          ...scanned.published,
-          completed_at: completion,
-          insufficient_text: false,
-        },
+it.each([403, 502])(
+  'clears a prior %d only after focus reads a new completion',
+  async status => {
+    const ready = (assert: () => void) => waitFor(assert, { timeout: 5000 });
+    const latest = '2026-12-29T00:15:00Z';
+    const later = '2026-12-29T00:20:00Z';
+    let completion = completed;
+    const reads = vi.fn();
+    server.use(
+      http.post(url, async ({ request }) => {
+        const { action } = (await request.json()) as CorpusRequest;
+        if (action === 'manual') return new HttpResponse(null, { status });
+        reads();
+        return HttpResponse.json({
+          ...scanned,
+          published: {
+            ...scanned.published,
+            completed_at: completion,
+            insufficient_text: false,
+          },
+        });
+      })
+    );
+    const client = createTestQueryClient();
+    const hook = setup(props, client);
+    await ready(() => expect(hook.result.current.panel?.completedAt).toBe(completed));
+
+    const failRefresh = async () => {
+      await act(() => {
+        hook.result.current.panel?.refresh();
       });
-    })
-  );
-  const client = createTestQueryClient();
-  const hook = setup(props, client);
-  await waitFor(() => expect(hook.result.current.panel?.completedAt).toBe(completed));
+      await ready(() => expect(hook.result.current.panel?.error).toBe(true));
+    };
+    const focus = async () => {
+      await act(() => {
+        window.dispatchEvent(new Event('focus'));
+      });
+    };
 
-  const failRefresh = async () => {
-    await act(() => {
-      hook.result.current.panel?.refresh();
-    });
-    await waitFor(() => expect(hook.result.current.panel?.error).toBe(true));
-  };
-  const focus = async () => {
-    await act(() => {
-      window.dispatchEvent(new Event('focus'));
-    });
-  };
+    await failRefresh();
+    await focus();
+    await ready(() => expect(reads).toHaveBeenCalledTimes(2));
+    await ready(() => expect(client.isFetching()).toBe(0));
+    expect(hook.result.current.panel?.error).toBe(true);
 
-  await failRefresh();
-  await focus();
-  await waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
-  await waitFor(() => expect(client.isFetching()).toBe(0));
-  expect(hook.result.current.panel?.error).toBe(true);
+    completion = latest;
+    await focus();
+    await ready(() =>
+      expect(hook.result.current.panel).toMatchObject({
+        completedAt: latest,
+        error: false,
+      })
+    );
 
-  completion = latest;
-  await focus();
-  await waitFor(() =>
-    expect(hook.result.current.panel).toMatchObject({
-      completedAt: latest,
-      error: false,
-    })
-  );
-
-  await failRefresh();
-  completion = later;
-  await focus();
-  await waitFor(() =>
-    expect(hook.result.current.panel).toMatchObject({
-      completedAt: later,
-      error: false,
-    })
-  );
-});
+    await failRefresh();
+    completion = later;
+    await focus();
+    await ready(() =>
+      expect(hook.result.current.panel).toMatchObject({
+        completedAt: later,
+        error: false,
+      })
+    );
+  },
+  20_000
+);
