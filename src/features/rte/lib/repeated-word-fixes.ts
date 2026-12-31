@@ -291,7 +291,7 @@ function plannedShape(
 }
 
 /** Whether the editor's selection is a caret at `point`, with nothing selected. */
-function isCaretAt(selection: SelectionRange | undefined, point: UsjTextPoint): boolean {
+export function isCaretAt(selection: SelectionRange | undefined, point: UsjTextPoint): boolean {
   const at = (location: SelectionRange['start']) =>
     'offset' in location &&
     location.jsonPath === point.jsonPath &&
@@ -317,7 +317,7 @@ function caretAfterRemoval(usj: Usj, { verseNumber, span }: RemovalPlan): UsjTex
  * editor scrolls its caret into view whenever it moves it, and on the way the delta can take the
  * caret to the top of the document.
  */
-function keepScroll(element: HTMLElement): () => void {
+export function keepScroll(element: HTMLElement): () => void {
   const scrolled: Array<{ node: Element; top: number; left: number }> = [];
   for (let node: Element | null = element; node; node = node.parentElement) {
     scrolled.push({ node, top: node.scrollTop, left: node.scrollLeft });
@@ -347,7 +347,7 @@ const documentNow = (editor: EditorRef) => {
  * before it instead; redo then puts that edit back, which leaves `before` too. True when the
  * document is `before` again.
  */
-function takeBack(editor: EditorRef, before: Usj): boolean {
+export function takeBack(editor: EditorRef, before: Usj): boolean {
   const original = JSON.stringify(before);
   const changed = documentNow(editor);
   try {

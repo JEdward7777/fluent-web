@@ -195,6 +195,7 @@ vi.mock('@/features/checks/hooks/useSuppressions', () => ({
     globalRules: {},
     globalIgnoresAvailable: false,
     settingsProbeResolved: true,
+    settingsProbeFailed: false,
     ignoreHere: vi.fn(),
     ignoreEverywhere: vi.fn(),
     undoOccurrence: vi.fn(),
@@ -902,7 +903,9 @@ describe('DraftingUI', () => {
         } else if (panel === 'hidden') {
           await user.click(screen.getByRole('button', { name: '', pressed: true }));
         }
-        if (panel !== 'resources') expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+        if (panel !== 'resources') {
+          expect(screen.queryAllByRole('combobox', { name: /^(?!Group by$)/i })).toHaveLength(0);
+        }
 
         await user.click(screen.getByRole('tab', { name: 'SPA' }));
         expect(await screen.findByRole('combobox')).toHaveTextContent('Spanish');

@@ -1,6 +1,7 @@
 import { createContext } from 'react';
 
-import type { RepeatedWordHighlight } from '@/features/checks/checks.types';
+import type { PassageHighlight, RepeatedWordHighlight } from '@/features/checks/checks.types';
+import type { ApplyPassageCorrection } from '@/features/checks/corrections';
 
 /** The fixes the editor's right-click menu offers (#652): the Checks panel's own actions. */
 export interface RepeatedWordActions {
@@ -18,6 +19,8 @@ export interface RepeatedWordsContextValue {
   highlights: readonly RepeatedWordHighlight[];
   /** The right-click menu's fixes; without them, a right-click keeps the browser's menu. */
   actions?: RepeatedWordActions;
+  passageHighlights?: readonly PassageHighlight[];
+  registerCorrection?: (apply: ApplyPassageCorrection) => () => void;
 }
 
 export const NO_REPEATED_WORDS: RepeatedWordsContextValue = { highlights: [] };

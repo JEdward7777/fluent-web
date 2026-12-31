@@ -31,8 +31,8 @@ export function buildPassageRequest(
     scope: 'passage',
     project_unit_id: projectItem.projectUnitId,
     checks,
-    verses: verses
-      .toSorted((a, b) => a.verseNumber - b.verseNumber)
+    verses: [...verses]
+      .sort((a, b) => a.verseNumber - b.verseNumber)
       .map(verse => ({
         snt_id: buildSntId(projectItem.bookCode, projectItem.chapterNumber, verse.verseNumber),
         text: verse.content,

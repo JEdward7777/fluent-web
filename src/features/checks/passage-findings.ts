@@ -1,41 +1,51 @@
 import { greekRoomPairs } from './highlight/repeated-pair';
 import { REPEATED_WORDS_SELECTOR } from './hooks/useCheckSelection';
 
-import type { RepeatedWordsFinding, TextSpan } from './checks.types';
+import type { PassageHighlight, RepeatedWordsFinding, TextSpan } from './checks.types';
 import type { CheckFinding } from './passage-checks';
 
-export function utf16Span(
+export function utf16Spans(
   text: string,
   spans: ReadonlyArray<readonly [number, number]>
-): TextSpan | null {
-  if (spans.length !== 1) return null;
-  const [start, end] = spans[0];
-  const codePoints = Array.from(text);
-  if (
-    !Number.isInteger(start) ||
-    !Number.isInteger(end) ||
-    start < 0 ||
-    start >= end ||
-    end > codePoints.length
-  ) {
-    return null;
+): TextSpan[] {
+  const offsets = [0];
+  let position = 0;
+  for (const character of text) {
+    position += character.length;
+    offsets.push(position);
   }
-  return {
-    start: codePoints.slice(0, start).join('').length,
-    end: codePoints.slice(0, end).join('').length,
-  };
+  let lastEnd = 0;
+  const converted: TextSpan[] = [];
+  for (const [start, end] of spans) {
+    if (
+      !Number.isInteger(start) ||
+      !Number.isInteger(end) ||
+      start < lastEnd ||
+      start >= end ||
+      end >= offsets.length
+    ) {
+      return [];
+    }
+    converted.push({ start: offsets[start], end: offsets[end] });
+    lastEnd = end;
+  }
+  return converted;
+}
+
+export function verifiedSpans(text: string, finding: CheckFinding): TextSpan[] {
+  const spans = utf16Spans(text, finding.span);
+  return spans.map(span => text.slice(span.start, span.end)).join('') === finding.orig ? spans : [];
 }
 
 export function verifiedSpan(text: string, finding: CheckFinding): TextSpan | null {
-  const span = utf16Span(text, finding.span);
-  return span && text.slice(span.start, span.end) === finding.orig ? span : null;
+  return finding.span.length === 1 ? (verifiedSpans(text, finding)[0] ?? null) : null;
 }
 
 export interface PassageFindingRow {
   key: string;
   finding: CheckFinding;
   checkedText: string;
-  span: TextSpan | null;
+  spans: TextSpan[];
 }
 
 /** Every verse, including clean ones, keeps its identity in the response snapshot. */
@@ -57,11 +67,12 @@ export function selectPassageFindings(
   for (const finding of findings) {
     const checkedText = currentVerses.get(finding.snt_id);
     if (checkedText === undefined) continue;
-    const span = verifiedSpan(checkedText, finding);
+    const spans = verifiedSpans(checkedText, finding);
 
     if (finding.selector === REPEATED_WORDS_SELECTOR) {
       // The shared route supplies original offsets. Verify both whole words at those offsets
       // before mapping to the legacy pair identity and removal pipeline.
+      const span = spans.length === 1 ? spans[0] : undefined;
       const pair =
         span &&
         greekRoomPairs(checkedText).find(
@@ -92,7 +103,7 @@ export function selectPassageFindings(
     ]);
     if (seen.has(key)) continue;
     seen.add(key);
-    other.push({ key, finding, checkedText, span });
+    other.push({ key, finding, checkedText, spans });
   }
 
   return { repeated, other };
@@ -105,4 +116,34 @@ export function checkHeading(check: string) {
     .filter(Boolean)
     .map(part => part.replaceAll('-', ' ').replace(/^./, initial => initial.toUpperCase()))
     .join(' · ');
+}
+
+export function verseNumberFor(
+  sntId: string,
+  bookCode: string,
+  chapterNumber: number
+): number | null {
+  const prefix = `${bookCode} ${chapterNumber}:`;
+  if (!sntId.startsWith(prefix)) return null;
+  const value = sntId.slice(prefix.length);
+  const verse = Number(value);
+  return Number.isSafeInteger(verse) && verse > 0 && String(verse) === value ? verse : null;
+}
+
+export function passageHighlights(
+  rows: readonly PassageFindingRow[],
+  bookCode: string,
+  chapterNumber: number
+): PassageHighlight[] {
+  return rows.flatMap(({ key, finding, checkedText, spans }) => {
+    const verseNumber = verseNumberFor(finding.snt_id, bookCode, chapterNumber);
+    if (verseNumber === null) return [];
+    return spans.map((span, index) => ({
+      key: `${key}/${index}`,
+      verseNumber,
+      checkedText,
+      span,
+      orig: checkedText.slice(span.start, span.end),
+    }));
+  });
 }

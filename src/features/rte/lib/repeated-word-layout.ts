@@ -1,4 +1,8 @@
-import type { RepeatedWordHighlight, TextSpan } from '@/features/checks/checks.types';
+import type {
+  PassageHighlight,
+  RepeatedWordHighlight,
+  TextSpan,
+} from '@/features/checks/checks.types';
 
 import { carryPair, type RepeatedWordTracker } from './repeated-word-tracker';
 import { domRange, readVerseTexts, type VerseTextInDom } from './verse-text-dom';
@@ -45,7 +49,7 @@ export function highlightsInDom(
 /** One line of one underlined word, in the layer's own coordinates. */
 export interface UnderlineSegment {
   occurrenceKey: string;
-  word: PairWord;
+  word: PairWord | 'passage';
   /** Which line of the word, for a word the line wraps. */
   line: number;
   left: number;
@@ -112,25 +116,36 @@ export function underlineSegments(
   root: HTMLElement,
   layer: HTMLElement,
   tracker: RepeatedWordTracker,
-  verses?: ReadonlyMap<number, VerseTextInDom>
+  verses?: ReadonlyMap<number, VerseTextInDom>,
+  passage: readonly PassageHighlight[] = []
 ): UnderlineSegment[] {
   const found = highlightsInDom(root, tracker, verses);
-  if (found.length === 0) return [];
+  if (found.length === 0 && passage.length === 0) return [];
+  const available = verses ?? readVerseTexts(root);
   const origin = layer.getBoundingClientRect();
-  return found.flatMap(({ highlight, words }) =>
-    PAIR_WORDS.flatMap(word =>
-      lineBoxes(words[word]).map((rect, line) => ({
-        occurrenceKey: highlight.occurrenceKey,
-        word,
-        line,
-        left: rect.left - origin.left + layer.scrollLeft - layer.clientLeft,
-        top: rect.top - origin.top + layer.scrollTop - layer.clientTop,
-        width: rect.width,
-        height: rect.height,
-        baseline: baselineIn(words[word], rect),
-      }))
-    )
-  );
+  const draw = (occurrenceKey: string, word: UnderlineSegment['word'], range: Range) =>
+    lineBoxes(range).map((rect, line) => ({
+      occurrenceKey,
+      word,
+      line,
+      left: rect.left - origin.left + layer.scrollLeft - layer.clientLeft,
+      top: rect.top - origin.top + layer.scrollTop - layer.clientTop,
+      width: rect.width,
+      height: rect.height,
+      baseline: baselineIn(range, rect),
+    }));
+
+  return [
+    ...found.flatMap(({ highlight, words }) =>
+      PAIR_WORDS.flatMap(word => draw(highlight.occurrenceKey, word, words[word]))
+    ),
+    ...passage.flatMap(({ key, verseNumber, checkedText, orig, span }) => {
+      const verse = available.get(verseNumber);
+      if (verse?.text !== checkedText || verse.text.slice(span.start, span.end) !== orig) return [];
+      const range = domRange(verse, span);
+      return range?.toString() === orig ? draw(key, 'passage', range) : [];
+    }),
+  ];
 }
 
 /** A wavy line across `width`, along the middle of a {@link WAVE_HEIGHT}-tall box. */

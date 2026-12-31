@@ -170,7 +170,7 @@ const DraftingPage: React.FC = () => {
         pageKey={String(projectItem.chapterAssignmentId)}
       >
         <DraftingUI
-          key={projectItem.chapterAssignmentId}
+          key={`${userdetail.id}/${projectItem.chapterAssignmentId}`}
           projectItem={projectItem}
           readOnly={isReadOnly}
           sourceVerses={loaderData.sourceVerses}

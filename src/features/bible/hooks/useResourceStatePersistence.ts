@@ -95,9 +95,9 @@ const saveResourceState = async ({
 };
 
 // Hook to fetch resource state
-export const useResourceState = (chapterAssignmentId: number) => {
+export const useResourceState = (chapterAssignmentId: number, userId?: number) => {
   return useQuery<FetchResourceState | null>({
-    queryKey: ['resource-state', chapterAssignmentId],
+    queryKey: ['resource-state', chapterAssignmentId, userId],
     queryFn: () => fetchResourceState(chapterAssignmentId),
     enabled: !!chapterAssignmentId,
     staleTime: 0,
@@ -108,7 +108,7 @@ export const useResourceState = (chapterAssignmentId: number) => {
 };
 
 // Hook to save resource state
-export const useSaveResourceState = () => {
+export const useSaveResourceState = (userId?: number) => {
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -116,7 +116,7 @@ export const useSaveResourceState = () => {
     onSuccess: (_, variables) => {
       // Update cache with the flat structure (matching GET response)
       queryClient.setQueryData<FetchResourceState | null>(
-        ['resource-state', variables.chapterAssignmentId],
+        ['resource-state', variables.chapterAssignmentId, userId],
         variables.resourceState.resources
       );
     },

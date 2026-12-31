@@ -60,7 +60,7 @@ const group = <T,>(items: readonly T[], key: (item: T) => string) => {
   return groups;
 };
 const orderByVerse = (rows: Row[]) =>
-  rows.toSorted((a, b) => verseNumber(rowVerse(a)) - verseNumber(rowVerse(b)));
+  [...rows].sort((a, b) => verseNumber(rowVerse(a)) - verseNumber(rowVerse(b)));
 
 function FindingGroups({
   rows,

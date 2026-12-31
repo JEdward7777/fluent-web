@@ -47,7 +47,9 @@ import {
 import { formatVerseRef, parseVerseRef } from '@/features/bible/lib/verse-ref';
 import { type OccurrenceRules } from '@/features/checks/checks.types';
 import { ChecksPanel } from '@/features/checks/components/ChecksPanel';
+import { correctionFor, correctTextarea } from '@/features/checks/corrections';
 import { useDraftChecks } from '@/features/checks/hooks/useDraftChecks';
+import type { PassageFindingRow } from '@/features/checks/passage-findings';
 import { useFeatureFlags } from '@/features/flags';
 import { isPostPeerStage, useProjectWorkflow } from '@/features/projects/hooks/useProjectWorkflow';
 import { type BibleVerse } from '@/features/resources/hooks/hooks';
@@ -173,8 +175,12 @@ export const DraftingUI: React.FC<DraftingUIProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const clearBibleRef = useRef<(() => void) | null>(null);
 
-  const { data: savedResourceState, isFetched } = useResourceState(projectItem.chapterAssignmentId);
-  const saveResourceStateMutation = useSaveResourceState();
+  const {
+    data: savedResourceState,
+    isFetched,
+    isError: resourceStateError,
+  } = useResourceState(projectItem.chapterAssignmentId, userdetail.id);
+  const saveResourceStateMutation = useSaveResourceState(userdetail.id);
 
   const isInitializedRef = useRef(false);
   const lastSavedStateRef = useRef<{
@@ -456,13 +462,35 @@ export const DraftingUI: React.FC<DraftingUIProps> = ({
     verses,
     saveCounter,
     readOnly,
-    occurrenceReady,
+    occurrenceReady: occurrenceReady && !resourceStateError,
+    occurrenceError: resourceStateError,
     legacyEnabled: featureFlags.repeatedWordCheck,
     repeatedWordsOverride: flagOverrides.repeatedWordCheck,
     occurrenceRules,
     saveOccurrenceRules: setOccurrenceRules,
   });
   const { enabled: checksEnabled, activeCount: activeFindingsCount, repeatedWords } = checks;
+  const correctFinding = (row: PassageFindingRow, optionIndex: number) => {
+    if (readOnly || !checks.panel.passageRows.includes(row)) return;
+    const correction = correctionFor(
+      row,
+      optionIndex,
+      projectItem.bookCode,
+      projectItem.chapterNumber
+    );
+    if (
+      !correction ||
+      verses.find(verse => verse.verseNumber === correction.verseNumber)?.content !==
+        correction.checkedText
+    )
+      return;
+
+    if (isChapterMode || isPericopeMode) checks.applyInRichEditor(correction);
+    else {
+      const textarea = textareaRefs.current[correction.verseNumber];
+      if (textarea) correctTextarea(textarea, correction);
+    }
+  };
 
   // When the Checks tab is hidden (feature off), a persisted `activeLeftTab ===
   // 'checks'` must not strand the panel on an empty/absent tab — fall back to
@@ -534,7 +562,7 @@ export const DraftingUI: React.FC<DraftingUIProps> = ({
 
   // Initialize resource state from saved data
   useEffect(() => {
-    if (!isFetched || isInitializedRef.current) return;
+    if (!isFetched || resourceStateError || isInitializedRef.current) return;
 
     if (savedResourceState) {
       const { languageCode, tabStatus, activeLeftTab: savedTab } = savedResourceState;
@@ -581,6 +609,7 @@ export const DraftingUI: React.FC<DraftingUIProps> = ({
     setOccurrenceReady(true);
   }, [
     isFetched,
+    resourceStateError,
     savedResourceState,
     projectItem.chapterAssignmentId,
     projectItem.sourceLangCode,
@@ -1391,6 +1420,7 @@ export const DraftingUI: React.FC<DraftingUIProps> = ({
               <ChecksPanel
                 {...checks.panel}
                 minimumSeverity={checks.severity.value}
+                onCorrect={correctFinding}
                 onMinimumSeverity={checks.severity.setValue}
               />
             }

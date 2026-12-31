@@ -190,3 +190,12 @@ export interface RepeatedWordHighlight {
   /** Whether the cascade still flags it; only active occurrences are underlined. */
   isActive: boolean;
 }
+
+/** An exact match eligible for a passage overlay in the current chapter. */
+export interface PassageHighlight {
+  key: string;
+  verseNumber: number;
+  checkedText: string;
+  orig: string;
+  span: TextSpan;
+}

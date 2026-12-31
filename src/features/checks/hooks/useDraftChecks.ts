@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 
 import {
   NO_REPEATED_WORDS,
@@ -6,7 +6,7 @@ import {
 } from '@/features/rte/lib/repeated-words-context';
 import type { ProjectItem } from '@/lib/types';
 
-import { matchingVerseTexts, selectPassageFindings } from '../passage-findings';
+import { matchingVerseTexts, passageHighlights, selectPassageFindings } from '../passage-findings';
 
 import { REPEATED_WORDS_SELECTOR, useCheckSelection } from './useCheckSelection';
 import { useMinimumSeverity } from './useMinimumSeverity';
@@ -17,6 +17,7 @@ import { useResolvedFindings } from './useResolvedFindings';
 import { useSuppressions } from './useSuppressions';
 
 import type { OccurrenceRules } from '../checks.types';
+import type { ApplyPassageCorrection, PassageCorrection } from '../corrections';
 
 const EMPTY_TEXTS: ReadonlyMap<string, string> = new Map();
 
@@ -29,6 +30,7 @@ export function useDraftChecks({
   legacyEnabled: legacyFlag,
   repeatedWordsOverride,
   occurrenceReady,
+  occurrenceError,
   occurrenceRules,
   saveOccurrenceRules,
 }: {
@@ -40,6 +42,7 @@ export function useDraftChecks({
   legacyEnabled: boolean;
   repeatedWordsOverride?: boolean;
   occurrenceReady: boolean;
+  occurrenceError: boolean;
   occurrenceRules: OccurrenceRules;
   saveOccurrenceRules: (rules: OccurrenceRules) => void;
 }) {
@@ -52,6 +55,7 @@ export function useDraftChecks({
     globalRules,
     globalIgnoresAvailable,
     settingsProbeResolved,
+    settingsProbeFailed,
     ignoreHere,
     ignoreEverywhere,
     undoOccurrence,
@@ -61,7 +65,13 @@ export function useDraftChecks({
     saveOccurrenceRules,
     enabled: repeatedEnabled && !readOnly,
   });
-  const allowed = !readOnly && occurrenceReady && (!repeatedEnabled || settingsProbeResolved);
+  const suppressionsError =
+    occurrenceError || (!selection.legacyRepeatedWords && repeatedEnabled && settingsProbeFailed);
+  const allowed =
+    !readOnly &&
+    occurrenceReady &&
+    !suppressionsError &&
+    (!repeatedEnabled || settingsProbeResolved);
   const legacyEnabled =
     selection.legacyRepeatedWords && allowed && verses.some(verse => verse.content.trim());
   const legacy = useRepeatedWordsCheck({
@@ -115,20 +125,49 @@ export function useDraftChecks({
     projectItem.bookCode,
     projectItem.chapterNumber
   );
+  const overlays = useMemo(
+    () => passageHighlights(other, projectItem.bookCode, projectItem.chapterNumber),
+    [other, projectItem.bookCode, projectItem.chapterNumber]
+  );
+  const correctionTargets = useRef(new Set<ApplyPassageCorrection>());
+  const registerCorrection = useCallback((apply: ApplyPassageCorrection) => {
+    const targets = correctionTargets.current;
+    targets.add(apply);
+    return () => {
+      targets.delete(apply);
+    };
+  }, []);
+  const applyInRichEditor = useCallback((correction: PassageCorrection) => {
+    for (const apply of correctionTargets.current) {
+      if (apply(correction)) return true;
+    }
+    return false;
+  }, []);
   const repeatedWords = useMemo<RepeatedWordsContextValue>(
     () =>
       !allowed
         ? NO_REPEATED_WORDS
         : {
             highlights,
+            passageHighlights: overlays,
+            registerCorrection,
             actions: { ignoreHere, ignoreEverywhere, canIgnoreEverywhere: globalIgnoresAvailable },
           },
-    [allowed, globalIgnoresAvailable, highlights, ignoreEverywhere, ignoreHere]
+    [
+      allowed,
+      globalIgnoresAvailable,
+      highlights,
+      ignoreEverywhere,
+      ignoreHere,
+      overlays,
+      registerCorrection,
+    ]
   );
 
   return {
     enabled: selection.enabled,
     repeatedWords,
+    applyInRichEditor,
     activeCount: visible.active.length + other.length,
     severity,
     panel: {
@@ -140,8 +179,15 @@ export function useDraftChecks({
       isPending:
         passage.isPending ||
         (legacyEnabled && legacy.isFetching) ||
-        (selection.enabled && !readOnly && (selection.query.isPending || !allowed)),
-      isError: selection.query.isError || passage.isError || (legacyEnabled && legacy.isError),
+        (selection.enabled &&
+          !readOnly &&
+          !suppressionsError &&
+          (selection.query.isPending || !allowed)),
+      isError:
+        suppressionsError ||
+        selection.query.isError ||
+        passage.isError ||
+        (legacyEnabled && legacy.isError),
       onIgnoreHere: ignoreHere,
       onIgnoreEverywhere: ignoreEverywhere,
       onUndo: undoOccurrence,

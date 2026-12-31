@@ -7,9 +7,11 @@ function readPreference(key: string): number | null | undefined {
   try {
     const value = localStorage.getItem(key);
     if (value === 'all') return null;
-    if (value === null || value.trim() === '') return undefined;
-    const cutoff = Number(value);
-    return Number.isFinite(cutoff) && cutoff >= 0 && cutoff <= 1 ? cutoff : undefined;
+    if (value === null) return undefined;
+    const cutoff: unknown = JSON.parse(value);
+    return typeof cutoff === 'number' && Number.isFinite(cutoff) && cutoff >= 0 && cutoff <= 1
+      ? cutoff
+      : undefined;
   } catch {
     return undefined;
   }

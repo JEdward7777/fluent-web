@@ -1,4 +1,6 @@
-import { useContext, useEffect, useRef, useState, type RefObject } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+
+import type { PassageHighlight } from '@/features/checks/checks.types';
 
 import { EDITOR_SELECTOR } from '../lib/editor-dom';
 import {
@@ -12,6 +14,8 @@ import { RepeatedWordsContext } from '../lib/repeated-words-context';
 import { readVerseTexts, type VerseTextInDom } from '../lib/verse-text-dom';
 
 import type { RepeatedWordTracker } from '../lib/repeated-word-tracker';
+
+const NO_PASSAGE_HIGHLIGHTS: readonly PassageHighlight[] = [];
 
 const LAYER_CLASS = 'repeated-word-underlines';
 
@@ -55,7 +59,9 @@ interface Props {
  * The flags come from context here, not in the editor, so a new check redraws this layer alone.
  */
 export function RepeatedWordUnderlines({ layerRef, tracker }: Props) {
-  const { highlights } = useContext(RepeatedWordsContext);
+  const { highlights, passageHighlights = NO_PASSAGE_HIGHLIGHTS } =
+    useContext(RepeatedWordsContext);
+  const passageRef = useRef(passageHighlights);
   const [segments, setSegments] = useState<UnderlineSegment[]>([]);
   const scheduleRef = useRef<() => void>(() => {});
 
@@ -73,8 +79,11 @@ export function RepeatedWordUnderlines({ layerRef, tracker }: Props) {
         setSegments(current => (current.length === 0 ? current : []));
         return;
       }
-      if (tracker.placed().length > 0) verses ??= readVerseTexts(editor);
-      const next = verses ? underlineSegments(editor, layer, tracker, verses) : [];
+      if (tracker.placed().length > 0 || passageRef.current.length > 0)
+        verses ??= readVerseTexts(editor);
+      const next = verses
+        ? underlineSegments(editor, layer, tracker, verses, passageRef.current)
+        : [];
       setSegments(current => (sameSegments(current, next) ? current : next));
     };
     const schedule = () => {
@@ -111,15 +120,21 @@ export function RepeatedWordUnderlines({ layerRef, tracker }: Props) {
     };
   }, [layerRef, tracker]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    passageRef.current = passageHighlights;
     tracker.setHighlights(highlights);
     scheduleRef.current();
-  }, [tracker, highlights]);
+  }, [tracker, highlights, passageHighlights]);
 
-  if (segments.length === 0) return null;
+  const visibleKeys = new Set([
+    ...highlights.filter(highlight => highlight.isActive).map(highlight => highlight.occurrenceKey),
+    ...passageHighlights.map(highlight => highlight.key),
+  ]);
+  const visible = segments.filter(segment => visibleKeys.has(segment.occurrenceKey));
+  if (visible.length === 0) return null;
   return (
     <div aria-hidden='true' className={LAYER_CLASS}>
-      {segments.map(segment => (
+      {visible.map(segment => (
         <svg
           key={`${segment.occurrenceKey}/${segment.word}/${segment.line}`}
           data-occurrence-key={segment.occurrenceKey}

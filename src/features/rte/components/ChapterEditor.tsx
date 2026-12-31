@@ -6,6 +6,7 @@ import { useEmptyHeadingKeys } from '../hooks/useEmptyHeadingKeys';
 import { useForwardTextDeletion } from '../hooks/useForwardTextDeletion';
 import { useHeadingEnter } from '../hooks/useHeadingEnter';
 import { useNativeRtlSelection } from '../hooks/useNativeRtlSelection';
+import { usePassageCorrectionTarget } from '../hooks/usePassageCorrectionTarget';
 import { useProtectedVerseMarkers } from '../hooks/useProtectedVerseMarkers';
 import { useRepeatedWordTracking } from '../hooks/useRepeatedWordTracking';
 import { useVerseNumberCaret } from '../hooks/useVerseNumberCaret';
@@ -118,6 +119,7 @@ export function ChapterEditor({
   useForwardTextDeletion(containerRef, editorRef, readOnly);
   useVerseNumberCaret(containerRef, readOnly);
   const surfaceRef = useRef<HTMLDivElement | null>(null);
+  usePassageCorrectionTarget(editorRef, surfaceRef, bookCode, chapterNumber, readOnly);
   const headingSelectionRef = useRef<SelectionRange | undefined>(undefined);
   const loadedKeyRef = useRef(contentKey);
   /**

@@ -416,8 +416,8 @@ describe('useSaveResourceState — new fields in payload', () => {
     const wrapper = ({ children }: { children: ReactNode }) =>
       createElement(QueryClientProvider, { client: queryClient }, children);
 
-    const saveHook = renderHook(() => useSaveResourceState(), { wrapper });
-    const stateHook = renderHook(() => useResourceState(10), { wrapper });
+    const saveHook = renderHook(() => useSaveResourceState(17), { wrapper });
+    const stateHook = renderHook(() => useResourceState(10, 17), { wrapper });
 
     // First, fetch the initial state.
     await waitFor(() => expect(stateHook.result.current.isSuccess).toBe(true));
@@ -435,7 +435,7 @@ describe('useSaveResourceState — new fields in payload', () => {
     await waitFor(() => expect(saveHook.result.current.isSuccess).toBe(true));
 
     // The query cache should now reflect the new fields via onSuccess -> setQueryData.
-    const cached = queryClient.getQueryData<FetchResourceState | null>(['resource-state', 10]);
+    const cached = queryClient.getQueryData<FetchResourceState | null>(['resource-state', 10, 17]);
     expect(cached?.activeLeftTab).toBe('checks');
     expect(cached?.checkOccurrenceRules).toEqual({ 'JDG 4:3|the the|0': 'suppress' });
   });

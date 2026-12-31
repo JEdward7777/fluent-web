@@ -89,6 +89,7 @@ vi.mock('@/features/checks/hooks/useSuppressions', () => ({
     globalRules: {},
     globalIgnoresAvailable: false,
     settingsProbeResolved: true,
+    settingsProbeFailed: false,
     ignoreHere: vi.fn(),
     ignoreEverywhere: vi.fn(),
     undoOccurrence: vi.fn(),

@@ -6,6 +6,7 @@ import { useEmptyHeadingKeys } from '../hooks/useEmptyHeadingKeys';
 import { useForwardTextDeletion } from '../hooks/useForwardTextDeletion';
 import { useHeadingEnter } from '../hooks/useHeadingEnter';
 import { useNativeRtlSelection } from '../hooks/useNativeRtlSelection';
+import { usePassageCorrectionTarget } from '../hooks/usePassageCorrectionTarget';
 import { useProtectedVerseMarkers } from '../hooks/useProtectedVerseMarkers';
 import { useRepeatedWordTracking } from '../hooks/useRepeatedWordTracking';
 import { useVerseNumberCaret } from '../hooks/useVerseNumberCaret';
@@ -117,6 +118,7 @@ export function PericopeEditor({
 }: PericopeEditorProps) {
   const editorRef = useRef<EditorRef | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  usePassageCorrectionTarget(editorRef, containerRef, bookCode, chapterNumber, readOnly);
   // Marker protection must register first so a blocked deletion never reaches the forward-delete fix.
   useProtectedVerseMarkers(containerRef);
   useNativeRtlSelection(containerRef, readOnly);

@@ -87,6 +87,7 @@ const SELF_SETTINGS_URL = `${config.api.url}/self/settings`;
  * without ever rendering a dead button (W8).
  */
 interface ProbeResult {
+  failed?: boolean;
   available: boolean;
   rules: GlobalRules;
 }
@@ -116,8 +117,8 @@ const probeSelfSettings = async (): Promise<ProbeResult> => {
       return { available: false, rules: {} };
     }
     if (!res.ok) {
-      // Other non-2xx (401/500/…): treat as unavailable for the session.
-      return { available: false, rules: {} };
+      // Separate a failed rule read from an older deployment without the route.
+      return { available: false, rules: {}, failed: true };
     }
     const body = (await res.json()) as SelfSettingsResponse | null;
     const settings = body?.settings ?? null;
@@ -127,7 +128,7 @@ const probeSelfSettings = async (): Promise<ProbeResult> => {
     };
   } catch (error) {
     Logger.logException(error, { context: 'Repeated-words self/settings probe failed' });
-    return { available: false, rules: {} };
+    return { available: false, rules: {}, failed: true };
   }
 };
 
@@ -265,6 +266,7 @@ export interface UseSuppressionsResult {
    * query's `enabled` on this so findings never render ahead of global rules
    * (W10/§9.1). */
   settingsProbeResolved: boolean;
+  settingsProbeFailed: boolean;
 
   // Actions called by FindingRow (phase 3) -----------------------------------
 
@@ -302,6 +304,7 @@ export const useSuppressions = ({
   const [globalRules, setGlobalRules] = useState<GlobalRules>({});
   const [globalIgnoresAvailable, setGlobalIgnoresAvailable] = useState(false);
   const [settingsProbeResolved, setSettingsProbeResolved] = useState(false);
+  const [settingsProbeFailed, setSettingsProbeFailed] = useState(false);
 
   // Guard against double-invocation (StrictMode) and state updates after
   // unmount; the probe runs exactly once per mounted session.
@@ -333,13 +336,14 @@ export const useSuppressions = ({
       return;
     }
     probeStarted.current = true;
-    void probeSelfSettings().then(({ available, rules }) => {
+    void probeSelfSettings().then(({ available, rules, failed }) => {
       if (!mounted.current) {
         return;
       }
       setGlobalIgnoresAvailable(available);
       setGlobalRules(available ? rules : {});
       committedGlobalRef.current = available ? rules : {};
+      setSettingsProbeFailed(failed === true);
       setSettingsProbeResolved(true);
     });
   }, [enabled]);
@@ -514,6 +518,7 @@ export const useSuppressions = ({
       globalRules,
       globalIgnoresAvailable,
       settingsProbeResolved,
+      settingsProbeFailed,
       ignoreHere,
       ignoreEverywhere,
       undoOccurrence,
@@ -524,6 +529,7 @@ export const useSuppressions = ({
       globalRules,
       globalIgnoresAvailable,
       settingsProbeResolved,
+      settingsProbeFailed,
       ignoreHere,
       ignoreEverywhere,
       undoOccurrence,
