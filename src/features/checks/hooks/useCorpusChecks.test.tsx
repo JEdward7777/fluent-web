@@ -179,6 +179,7 @@ it('carries a contended manual refresh observation only on retries', async () =>
     })
   );
   const hook = setup({ ...props, defaults: [] });
+  await waitFor(() => expect(hook.result.current.panel?.refreshing).toBe(false));
   await act(() => {
     hook.result.current.panel?.refresh();
   });
@@ -361,3 +362,51 @@ it.each([403, 502])(
   },
   20_000
 );
+
+it('waits for the first status read and recovers it before a manual refresh', async () => {
+  const firstRead = defer();
+  let reads = 0;
+  const manual = vi.fn();
+  server.use(
+    http.post(url, async ({ request }) => {
+      const { action } = (await request.json()) as CorpusRequest;
+      if (action === 'manual') {
+        manual();
+        return HttpResponse.json(scanned);
+      }
+      if (++reads === 1) {
+        await firstRead.promise;
+        return new HttpResponse(null, { status: 502 });
+      }
+      return HttpResponse.json(manual.mock.calls.length ? scanned : initial);
+    })
+  );
+  const hook = setup();
+  const ready = (assert: () => void) => waitFor(assert, { timeout: 5000 });
+  await ready(() => expect(reads).toBe(1));
+  expect(hook.result.current.panel?.refreshing).toBe(true);
+  await act(() => {
+    hook.result.current.panel?.refresh();
+  });
+  expect(manual).not.toHaveBeenCalled();
+
+  firstRead.release();
+  await ready(() =>
+    expect(hook.result.current.panel).toMatchObject({ refreshing: false, error: true })
+  );
+  await act(() => {
+    hook.result.current.panel?.refresh();
+  });
+  await ready(() =>
+    expect(hook.result.current.panel).toMatchObject({ refreshing: false, error: false })
+  );
+  expect(reads).toBe(2);
+  expect(manual).not.toHaveBeenCalled();
+
+  // A successful read of an empty project is a known baseline for a manual scan.
+  await act(() => {
+    hook.result.current.panel?.refresh();
+  });
+  await ready(() => expect(hook.result.current.panel?.completedAt).toBe(completed));
+  expect(manual).toHaveBeenCalledTimes(1);
+}, 20_000);

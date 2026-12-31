@@ -20,7 +20,7 @@ interface Refresh {
   controller: AbortController;
   resumeRevision: number;
   saveCounter: number;
-  completedAt: string | null | undefined;
+  completedAt: string | null;
   retry?: CorpusRetry;
   dueAt?: string;
 }
@@ -200,7 +200,7 @@ export function useCorpusChecks({
   const { mutate, reset } = refresh;
   const dueAt = data?.automatic.due_at;
   const hasPublished = Boolean(data?.published);
-  const publishedCompletion = data?.published?.completed_at ?? (data ? null : undefined);
+  const publishedCompletion = data?.published?.completed_at ?? null;
   const canTriggerInitial = hasOpenedChecks || saveCounter > 0;
   useEffect(() => {
     if (!available || !dueAt || !statusRead) {
@@ -273,9 +273,7 @@ export function useCorpusChecks({
   const latestCompletion =
     attempt?.request.action === 'automatic' ? publishedCompletion : selectedBatch?.completed_at;
   const completedSinceAttempt = Boolean(
-    latestCompletion &&
-    attempt?.completedAt !== undefined &&
-    latestCompletion !== attempt.completedAt
+    latestCompletion && attempt && latestCompletion !== attempt.completedAt
   );
   const obsoleteError = completedSinceAttempt && activeRefresh?.isError;
   useEffect(() => {
@@ -287,6 +285,7 @@ export function useCorpusChecks({
     error => error instanceof CheckRequestError && [401, 403, 404].includes(error.status)
   );
   const chapter = available && selected.length && !accessDenied ? selectedBatch : null;
+  const readingFirstStatus = !statusRead && (status.isPending || status.isFetching);
   return {
     chapter,
     panel:
@@ -299,13 +298,18 @@ export function useCorpusChecks({
               (displayRefresh?.isPending ?? false) ||
               (!preview && (data?.automatic.pending ?? false)),
             error: status.isError || Boolean(displayRefresh && refreshError),
-            refreshing: activeRefresh?.isPending ?? false,
+            refreshing: readingFirstStatus || (activeRefresh?.isPending ?? false),
             refresh: () => {
-              if (running.current) return;
+              if (running.current || readingFirstStatus) return;
+              if (!statusRead) {
+                // Recover the first read before taking a manual refresh baseline.
+                void reread();
+                return;
+              }
               const attempt: Refresh = {
                 identity,
                 request: { ...readRequest, action: 'manual' as const },
-                completedAt: selectedBatch?.completed_at ?? (data ? null : undefined),
+                completedAt: selectedBatch?.completed_at ?? null,
                 controller: new AbortController(),
                 resumeRevision: resumeRevision.current,
                 saveCounter,
