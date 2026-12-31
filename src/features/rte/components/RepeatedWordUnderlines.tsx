@@ -59,8 +59,11 @@ interface Props {
  * The flags come from context here, not in the editor, so a new check redraws this layer alone.
  */
 export function RepeatedWordUnderlines({ layerRef, tracker }: Props) {
-  const { highlights, passageHighlights = NO_PASSAGE_HIGHLIGHTS } =
-    useContext(RepeatedWordsContext);
+  const {
+    highlights,
+    trackedHighlights = highlights,
+    passageHighlights = NO_PASSAGE_HIGHLIGHTS,
+  } = useContext(RepeatedWordsContext);
   const passageRef = useRef(passageHighlights);
   const [segments, setSegments] = useState<UnderlineSegment[]>([]);
   const scheduleRef = useRef<() => void>(() => {});
@@ -122,9 +125,9 @@ export function RepeatedWordUnderlines({ layerRef, tracker }: Props) {
 
   useLayoutEffect(() => {
     passageRef.current = passageHighlights;
-    tracker.setHighlights(highlights);
+    tracker.setHighlights(trackedHighlights);
     scheduleRef.current();
-  }, [tracker, highlights, passageHighlights]);
+  }, [tracker, highlights, trackedHighlights, passageHighlights]);
 
   const visibleKeys = new Set([
     ...highlights.filter(highlight => highlight.isActive).map(highlight => highlight.occurrenceKey),

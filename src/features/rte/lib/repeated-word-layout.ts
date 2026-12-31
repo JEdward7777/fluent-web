@@ -37,7 +37,12 @@ export function highlightsInDom(
   return placed.flatMap(({ highlight, first, second }) => {
     const verse = read.get(highlight.verseNumber);
     const committed = tracker.textOf(highlight.verseNumber);
-    if (!verse || committed === undefined) return [];
+    if (
+      !verse ||
+      committed === undefined ||
+      (highlight.requiresCheckedText && verse.text !== highlight.checkedText)
+    )
+      return [];
     const spans = carryPair(committed, verse.text, { first, second });
     if (!spans) return [];
     const words = { first: domRange(verse, spans.first), second: domRange(verse, spans.second) };
@@ -192,11 +197,14 @@ export function repeatedWordAt(
   root: HTMLElement,
   tracker: RepeatedWordTracker,
   x: number,
-  y: number
+  y: number,
+  isVisible: (highlight: RepeatedWordHighlight) => boolean = () => true
 ): WordHit | null {
-  const candidates = highlightsInDom(root, tracker).flatMap(found =>
-    PAIR_WORDS.map(word => ({ found, word, boxes: lineBoxes(found.words[word]) }))
-  );
+  const candidates = highlightsInDom(root, tracker)
+    .filter(found => isVisible(found.highlight))
+    .flatMap(found =>
+      PAIR_WORDS.map(word => ({ found, word, boxes: lineBoxes(found.words[word]) }))
+    );
   let hit: WordHit | null = null;
   let distance = Infinity;
   for (const { found, word, boxes } of candidates) {

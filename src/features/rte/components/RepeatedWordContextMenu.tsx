@@ -25,6 +25,7 @@ import {
 import { repeatedWordAt } from '../lib/repeated-word-layout';
 import { sameCheck, type RepeatedWordTracker } from '../lib/repeated-word-tracker';
 import { RepeatedWordsContext } from '../lib/repeated-words-context';
+import { readVerseTexts } from '../lib/verse-text-dom';
 
 import type { EditorRef } from '@eten-tech-foundation/platform-editor';
 
@@ -91,13 +92,24 @@ export function RepeatedWordContextMenu({
     [containerRef]
   );
 
+  const isVisible = useCallback(
+    (target: RepeatedWordHighlight) =>
+      highlights.some(
+        highlight =>
+          highlight.isActive &&
+          highlight.occurrenceKey === target.occurrenceKey &&
+          sameCheck(highlight, target)
+      ),
+    [highlights]
+  );
+
   const openMenu = useCallback<RepeatedWordMenuOpener>(
     event => {
       const root = editorRoot();
       const editor = editorRef.current;
       if (readOnly || !actions || !root || !editor) return false;
       if (!(event.target instanceof Node) || !root.contains(event.target)) return false;
-      const hit = repeatedWordAt(root, tracker, event.clientX, event.clientY);
+      const hit = repeatedWordAt(root, tracker, event.clientX, event.clientY, isVisible);
       if (!hit || !selectionWithinPair(hit.found, document.getSelection())) return false;
       const { highlight } = hit.found;
       const canRemove =
@@ -117,7 +129,7 @@ export function RepeatedWordContextMenu({
       setOpen(true);
       return true;
     },
-    [actions, editorRef, editorRoot, highlights, onOpenChange, readOnly, tracker]
+    [actions, editorRef, editorRoot, highlights, isVisible, onOpenChange, readOnly, tracker]
   );
 
   useLayoutEffect(() => {
@@ -171,12 +183,22 @@ export function RepeatedWordContextMenu({
 
   /** The flag the menu was opened on, while it is still an active flag from the same check. */
   const currentTarget = useCallback((): RepeatedWordHighlight | null => {
-    if (!opening) return null;
+    if (!opening || !isVisible(opening.highlight)) return null;
+    if (opening.highlight.requiresCheckedText) {
+      const root = editorRoot();
+      if (
+        !root ||
+        readVerseTexts(root).get(opening.highlight.verseNumber)?.text !==
+          opening.highlight.checkedText
+      ) {
+        return null;
+      }
+    }
     const placed = tracker
       .placed()
       .find(candidate => candidate.highlight.occurrenceKey === opening.highlight.occurrenceKey);
     return placed && sameCheck(placed.highlight, opening.highlight) ? placed.highlight : null;
-  }, [opening, tracker]);
+  }, [editorRoot, isVisible, opening, tracker]);
 
   const handleRemove = useCallback(() => {
     const root = editorRoot();
@@ -210,9 +232,11 @@ export function RepeatedWordContextMenu({
       onClose={() => {
         if (isCurrent()) setOpen(false);
       }}
-      // A rule for the word pair, not for this occurrence: it still holds if a check moved the
-      // flag while the dialog was open.
-      onIgnoreEverywhere={() => actions.ignoreEverywhere(opening.highlight.repeatedWord)}
+      onIgnoreEverywhere={() => {
+        if (!opening.highlight.requiresCheckedText || currentTarget()) {
+          actions.ignoreEverywhere(opening.highlight.repeatedWord);
+        }
+      }}
       onIgnoreHere={() => {
         const target = currentTarget();
         if (target) actions.ignoreHere(target.occurrenceKey);

@@ -172,12 +172,16 @@ it('retains only unchanged verses during a delayed cross-verse result and restor
   );
   const { result, rerender } = setup(props);
   await waitFor(() => expect(result.current.activeCount).toBe(2));
+  const initialTracked = result.current.repeatedWords.trackedHighlights;
   const changed = [{ verseNumber: 1, content: '“İ the light.' }, initialVerses[1]];
   rerender({ ...props, verses: changed });
   expect(result.current.activeCount).toBe(1);
+  expect(result.current.repeatedWords.trackedHighlights).toBe(initialTracked);
+  expect(result.current.repeatedWords.highlights).toHaveLength(0);
   expect(result.current.panel.passageRows[0].finding.snt_id).toBe('PSA 19:2');
   rerender(props);
   expect(result.current.activeCount).toBe(2);
+  expect(result.current.repeatedWords.highlights).toHaveLength(1);
   rerender({ ...props, saveCounter: 1, verses: changed });
   await waitFor(() => expect(requests).toHaveLength(2));
   expect(result.current.activeCount).toBe(1);
@@ -192,4 +196,54 @@ it('retains only unchanged verses during a delayed cross-verse result and restor
   expect(result.current.panel.verseTextBySntId.get('PSA 19:1')).toBe(changed[0].content);
   expect(result.current.panel.verseTextBySntId.has('PSA 19:2')).toBe(false);
   expect(result.current.activeCount).toBe(0);
+});
+
+it.each([true, false])(
+  'fails closed on a failed global suppression read (shared=%s)',
+  async shared => {
+    if (shared) configWithPassageChecks();
+    let posts = 0;
+    server.use(
+      http.get(`${url}/self/settings`, () => new HttpResponse(null, { status: 500 })),
+      http.post(`${url}/ai/tools/greek-room/:tool`, () => {
+        posts++;
+        return response([repeated]);
+      })
+    );
+    const { result, renders } = setup(props);
+    await waitFor(() => expect(result.current.panel.isError).toBe(true));
+    expect(posts).toBe(0);
+    expect(
+      renders.every(render => render.active === 0 && render.rows === 0 && render.underlines === 0)
+    ).toBe(true);
+  }
+);
+
+it('keeps tracking legacy pairs after an edit when the settings route is unsupported', async () => {
+  server.use(
+    http.get(`${url}/self/settings`, () => new HttpResponse(null, { status: 404 })),
+    http.post(`${url}/ai/tools/greek-room/repeated-words`, () =>
+      HttpResponse.json({
+        status: 'completed',
+        result: {
+          findings: [
+            {
+              snt_id: 'PSA 19:1',
+              repeated_word: 'the the',
+              surf: 'the the',
+              start_position: 3,
+              legitimate: false,
+              severity: 0.5,
+            },
+          ],
+        },
+      })
+    )
+  );
+  const { result, rerender } = setup(props);
+  await waitFor(() => expect(result.current.activeCount).toBe(1));
+  rerender({ ...props, verses: [{ verseNumber: 1, content: 'new İ the the!' }] });
+  expect(result.current.repeatedWords.highlights[0]).toMatchObject({ isActive: true });
+  expect(result.current.panel.resolved.active).toHaveLength(1);
+  expect(result.current.panel.isError).toBe(false);
 });

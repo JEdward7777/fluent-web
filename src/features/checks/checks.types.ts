@@ -189,6 +189,8 @@ export interface RepeatedWordHighlight {
   second: TextSpan;
   /** Whether the cascade still flags it; only active occurrences are underlined. */
   isActive: boolean;
+  /** Shared passage results are visible only on the text they checked. */
+  requiresCheckedText?: boolean;
 }
 
 /** An exact match eligible for a passage overlay in the current chapter. */

@@ -65,8 +65,7 @@ export function useDraftChecks({
     saveOccurrenceRules,
     enabled: repeatedEnabled && !readOnly,
   });
-  const suppressionsError =
-    occurrenceError || (!selection.legacyRepeatedWords && repeatedEnabled && settingsProbeFailed);
+  const suppressionsError = occurrenceError || (repeatedEnabled && settingsProbeFailed);
   const allowed =
     !readOnly &&
     occurrenceReady &&
@@ -102,9 +101,10 @@ export function useDraftChecks({
     [projectItem.bookCode, projectItem.chapterNumber, verses]
   );
   const currentTexts = useMemo(() => matchingVerseTexts(checked, live), [checked, live]);
+  const repeatedTexts = selection.legacyRepeatedWords ? checked : currentTexts;
   const { repeated, other } = useMemo(
-    () => selectPassageFindings(passage.data?.result.findings ?? [], currentTexts, severity.value),
-    [currentTexts, passage.data, severity.value]
+    () => selectPassageFindings(passage.data?.result.findings ?? [], checked, severity.value),
+    [checked, passage.data, severity.value]
   );
   const resolved = useResolvedFindings({
     findings: legacyData?.result?.findings ?? repeated,
@@ -116,18 +116,35 @@ export function useDraftChecks({
   // a repeated pair's occurrence key and apply a saved ignore to the wrong pair.
   const visible = useMemo(() => {
     const passes = (entry: (typeof resolved.active)[number]) =>
-      currentTexts.has(entry.finding.snt_id) && entry.finding.severity >= (severity.value ?? 0);
+      repeatedTexts.has(entry.finding.snt_id) && entry.finding.severity >= (severity.value ?? 0);
     return { active: resolved.active.filter(passes), inactive: resolved.inactive.filter(passes) };
-  }, [currentTexts, resolved, severity.value]);
-  const highlights = useRepeatedWordHighlights(
-    visible,
-    currentTexts,
+  }, [repeatedTexts, resolved, severity.value]);
+  const checkedHighlights = useRepeatedWordHighlights(
+    resolved,
+    checked,
     projectItem.bookCode,
     projectItem.chapterNumber
   );
+  const trackedHighlights = useMemo(
+    () =>
+      selection.legacyRepeatedWords
+        ? checkedHighlights
+        : checkedHighlights.map(highlight => ({ ...highlight, requiresCheckedText: true })),
+    [checkedHighlights, selection.legacyRepeatedWords]
+  );
+  const highlights = useMemo(() => {
+    const visiblePairs = new Set(
+      [...visible.active, ...visible.inactive].map(row => row.occurrenceKey)
+    );
+    return trackedHighlights.filter(highlight => visiblePairs.has(highlight.occurrenceKey));
+  }, [trackedHighlights, visible]);
+  const passageRows = useMemo(
+    () => other.filter(row => currentTexts.has(row.finding.snt_id)),
+    [currentTexts, other]
+  );
   const overlays = useMemo(
-    () => passageHighlights(other, projectItem.bookCode, projectItem.chapterNumber),
-    [other, projectItem.bookCode, projectItem.chapterNumber]
+    () => passageHighlights(passageRows, projectItem.bookCode, projectItem.chapterNumber),
+    [passageRows, projectItem.bookCode, projectItem.chapterNumber]
   );
   const correctionTargets = useRef(new Set<ApplyPassageCorrection>());
   const registerCorrection = useCallback((apply: ApplyPassageCorrection) => {
@@ -149,6 +166,7 @@ export function useDraftChecks({
         ? NO_REPEATED_WORDS
         : {
             highlights,
+            trackedHighlights,
             passageHighlights: overlays,
             registerCorrection,
             actions: { ignoreHere, ignoreEverywhere, canIgnoreEverywhere: globalIgnoresAvailable },
@@ -161,6 +179,7 @@ export function useDraftChecks({
       ignoreHere,
       overlays,
       registerCorrection,
+      trackedHighlights,
     ]
   );
 
@@ -168,14 +187,14 @@ export function useDraftChecks({
     enabled: selection.enabled,
     repeatedWords,
     applyInRichEditor,
-    activeCount: visible.active.length + other.length,
+    activeCount: visible.active.length + passageRows.length,
     severity,
     panel: {
       resolved: visible,
       selectors: selection.passage,
-      passageRows: other,
+      passageRows,
       globalIgnoresAvailable,
-      verseTextBySntId: currentTexts,
+      verseTextBySntId: repeatedTexts,
       isPending:
         passage.isPending ||
         (legacyEnabled && legacy.isFetching) ||

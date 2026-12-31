@@ -96,6 +96,21 @@ describe('repeatedWordAt (#651, for the menu in #652)', () => {
     expect(repeatedWordAt(root, tracker, xOf(7), 10)?.word).toBe('first');
   });
 
+  it('keeps the shared pair tracked while hiding editor geometry and hits until identical undo', async () => {
+    const edited = `No ${TEXT}`;
+    const { root: editedRoot, xOf: editedX } = await setup(edited);
+    const tracker = new RepeatedWordTracker([{ verseNumber: 1, text: TEXT }]);
+    tracker.setHighlights([{ ...flag(0, 3), requiresCheckedText: true }]);
+    tracker.setDocument([{ verseNumber: 1, text: edited }]);
+    expect(tracker.placed()[0].first).toEqual({ start: 6, end: 9 });
+    expect(underlineSegments(editedRoot, editedRoot, tracker)).toHaveLength(0);
+    expect(repeatedWordAt(editedRoot, tracker, editedX(7), 10)).toBeNull();
+
+    const { root: restoredRoot } = await setup();
+    tracker.setDocument([{ verseNumber: 1, text: TEXT }]);
+    expect(highlightsInDom(restoredRoot, tracker)[0].spans.first).toEqual({ start: 3, end: 6 });
+  });
+
   it('follows the words across a DOM step that changed the verse in two places', async () => {
     const text = `No ${TEXT} Yes`;
     const { root } = await setup(text);

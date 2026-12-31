@@ -17,6 +17,8 @@ export interface RepeatedWordActions {
 export interface RepeatedWordsContextValue {
   /** The chapter's flags, ignored ones included; the editors underline the active ones. */
   highlights: readonly RepeatedWordHighlight[];
+  /** Checked pairs retained while display is gated, so undo can recover their positions. */
+  trackedHighlights?: readonly RepeatedWordHighlight[];
   /** The right-click menu's fixes; without them, a right-click keeps the browser's menu. */
   actions?: RepeatedWordActions;
   passageHighlights?: readonly PassageHighlight[];
