@@ -3,6 +3,7 @@ import { useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { z } from 'zod';
 
+import { setFlagOverride } from '@/features/flags/flagOverrides';
 import { config } from '@/lib/config';
 
 export const REPEATED_WORDS_SELECTOR = 'GreekRoom:Owl:RepeatedWords';
@@ -44,7 +45,9 @@ const subscribe = (listener: () => void) => {
 };
 function parseOverrides(raw: string | null): Record<string, boolean> {
   try {
-    return z.record(z.boolean()).parse(JSON.parse(raw ?? '{}'));
+    const overrides = z.record(z.boolean()).parse(JSON.parse(raw ?? '{}'));
+    delete overrides[REPEATED_WORDS_SELECTOR];
+    return overrides;
   } catch {
     return {};
   }
@@ -59,6 +62,10 @@ function writeOverrides(overrides: Record<string, boolean>) {
   }
 }
 export function setCheckOverride(selector: string, value: boolean | null) {
+  if (selector === REPEATED_WORDS_SELECTOR) {
+    setFlagOverride('repeatedWordCheck', value);
+    return;
+  }
   const overrides = parseOverrides(readOverrides());
   if (value === null) delete overrides[selector];
   else overrides[selector] = value;
@@ -85,14 +92,15 @@ export function useCheckSelection(legacyEnabled: boolean, repeatedWordsOverride?
   const overrides = parseOverrides(useSyncExternalStore(subscribe, readOverrides, () => null));
   const rows = (query.data?.checks ?? []).map(check => {
     const published = query.data?.defaults[check.scope].includes(check.selector) ?? false;
-    const override = overrides[check.selector];
-    const legacyOverride =
-      check.selector === REPEATED_WORDS_SELECTOR ? repeatedWordsOverride : undefined;
+    const override =
+      check.selector === REPEATED_WORDS_SELECTOR
+        ? repeatedWordsOverride
+        : overrides[check.selector];
     return {
       ...check,
       published,
       override,
-      effective: check.available && (override ?? legacyOverride ?? published),
+      effective: check.available && (override ?? published),
     };
   });
   const passage = rows

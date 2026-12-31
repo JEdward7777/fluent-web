@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { REPEATED_WORDS_SELECTOR } from '@/features/checks/hooks/useCheckSelection';
 import { config } from '@/lib/config';
 import { server } from '@/test/msw/server';
 import { createTestQueryClient, render, screen, waitFor } from '@/test/render';
@@ -174,4 +175,31 @@ describe('FeatureFlagsDiagnostics — local override controls', () => {
       screen.getByRole('radiogroup', { name: 'Local override for repeatedWordCheck' })
     ).toBeInTheDocument();
   });
+});
+
+it('shares the Owl override between the selector and the legacy flag', async () => {
+  const user = userEvent.setup();
+  mockFeatures({ repeatedWordCheck: true });
+  server.use(
+    http.get(`${config.api.url}/config/checks`, () =>
+      HttpResponse.json({
+        checks: [{ selector: REPEATED_WORDS_SELECTOR, scope: 'passage', available: true }],
+        defaults: { passage: [REPEATED_WORDS_SELECTOR], corpus: [], minimumSeverity: null },
+      })
+    )
+  );
+  render(<FeatureFlagsDiagnostics />, { wrapper: makeWrapper() });
+  const owlState = await screen.findByTestId(`check-state-${REPEATED_WORDS_SELECTOR}`);
+  await user.click(screen.getByTestId('flag-override-repeatedWordCheck-off'));
+  expect(owlState).toHaveTextContent('Off');
+  expect(screen.getByTestId(`flag-override-${REPEATED_WORDS_SELECTOR}-off`)).toBeChecked();
+
+  await user.click(screen.getByTestId(`flag-override-${REPEATED_WORDS_SELECTOR}-on`));
+  expect(owlState).toHaveTextContent('On');
+  expect(screen.getByTestId('flag-override-repeatedWordCheck-on')).toBeChecked();
+
+  await user.click(screen.getByTestId(`flag-override-${REPEATED_WORDS_SELECTOR}-default`));
+  expect(owlState).toHaveTextContent('On');
+  expect(screen.getByTestId('flag-override-repeatedWordCheck-default')).toBeChecked();
+  expect(readFlagOverrides()).toEqual({});
 });
