@@ -202,7 +202,8 @@ vi.mock('@/features/checks/hooks/useSuppressions', () => ({
   }),
 }));
 
-vi.mock('@/features/checks/hooks/useRepeatedWordsCheck', () => ({
+vi.mock('@/features/checks/hooks/useRepeatedWordsCheck', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/features/checks/hooks/useRepeatedWordsCheck')>()),
   useRepeatedWordsCheck: () => ({ data: undefined, isError: false }),
 }));
 
@@ -228,7 +229,7 @@ vi.mock('@/features/flags', () => ({
   useFeatureFlags: () => ({
     features: {
       sourceAudio: mockFeatureFlag('sourceAudio'),
-      repeatedWordCheck: true,
+      repeatedWordCheck: mockFeatureFlag('repeatedWordCheck'),
       assistant: mockFeatureFlag('assistant'),
     },
     overrides: {},

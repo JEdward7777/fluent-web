@@ -3,7 +3,6 @@ import { useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { z } from 'zod';
 
-import { useFeatureFlags } from '@/features/flags/useFeatureFlags';
 import { config } from '@/lib/config';
 
 export const REPEATED_WORDS_SELECTOR = 'GreekRoom:Owl:RepeatedWords';
@@ -67,8 +66,7 @@ export function setCheckOverride(selector: string, value: boolean | null) {
 }
 export const clearCheckOverrides = () => writeOverrides({});
 
-export function useCheckSelection() {
-  const { features, overrides: flagOverrides } = useFeatureFlags();
+export function useCheckSelection(legacyEnabled: boolean, repeatedWordsOverride?: boolean) {
   const query = useQuery({
     queryKey: ['checks-config'],
     queryFn: async ({ signal }) => {
@@ -89,7 +87,7 @@ export function useCheckSelection() {
     const published = query.data?.defaults[check.scope].includes(check.selector) ?? false;
     const override = overrides[check.selector];
     const legacyOverride =
-      check.selector === REPEATED_WORDS_SELECTOR ? flagOverrides.repeatedWordCheck : undefined;
+      check.selector === REPEATED_WORDS_SELECTOR ? repeatedWordsOverride : undefined;
     return {
       ...check,
       published,
@@ -103,7 +101,7 @@ export function useCheckSelection() {
   const corpus = rows
     .filter(row => row.scope === 'corpus' && row.effective)
     .map(row => row.selector);
-  const legacyRepeatedWords = query.data === null && features.repeatedWordCheck;
+  const legacyRepeatedWords = query.data === null && legacyEnabled;
 
   return {
     query,
@@ -111,7 +109,7 @@ export function useCheckSelection() {
     passage,
     corpus,
     legacyRepeatedWords,
-    enabled: legacyRepeatedWords || passage.length > 0 || corpus.length > 0,
+    enabled: (query.data == null && legacyEnabled) || passage.length > 0 || corpus.length > 0,
     minimumSeverity: query.data?.defaults.minimumSeverity ?? null,
     hasOverrides: Object.keys(overrides).length > 0,
   };

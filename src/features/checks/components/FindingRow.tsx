@@ -16,6 +16,7 @@ import {
   type RepeatedWordsFinding,
   type ResolvedFinding,
 } from '../checks.types';
+import { locateRepeatedPair } from '../highlight/repeated-pair';
 import { buildVerseWindow } from '../highlight/verse-window';
 
 import { IgnoreEverywhereDialog } from './IgnoreEverywhereDialog';
@@ -101,7 +102,10 @@ const VerseContext: React.FC<VerseContextProps> = ({
     return <p className='text-sm'>{finding.surf}</p>;
   }
 
-  const w = buildVerseWindow(verseText, finding.start_position, finding.surf.length);
+  const pair = locateRepeatedPair(verseText, finding);
+  const w = pair
+    ? buildVerseWindow(verseText, pair.first.start, pair.second.end - pair.first.start)
+    : buildVerseWindow(verseText, finding.start_position, finding.surf.length);
   const highlightClass = isActive ? 'text-red-600 font-semibold' : 'font-semibold';
 
   return (

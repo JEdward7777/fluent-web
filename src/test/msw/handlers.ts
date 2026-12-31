@@ -10,6 +10,7 @@ const authUrl = config.api.auth_url;
  * from exploding on the common session probe.
  */
 export const handlers = [
+  http.get(`${config.api.url}/config/checks`, () => new HttpResponse(null, { status: 404 })),
   // better-auth session check defaults to "not signed in".
   http.get(`${authUrl}/get-session`, () => HttpResponse.json(null)),
   http.get(`${config.api.url}/verse-audio`, () =>

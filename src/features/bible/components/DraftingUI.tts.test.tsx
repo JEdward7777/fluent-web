@@ -117,7 +117,8 @@ vi.mock('@/features/checks/hooks/useSuppressions', () => ({
   }),
 }));
 
-vi.mock('@/features/checks/hooks/useRepeatedWordsCheck', () => ({
+vi.mock('@/features/checks/hooks/useRepeatedWordsCheck', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/features/checks/hooks/useRepeatedWordsCheck')>()),
   useRepeatedWordsCheck: () => ({ data: undefined, isError: false }),
 }));
 

@@ -47,20 +47,13 @@ import {
 import { formatVerseRef, parseVerseRef } from '@/features/bible/lib/verse-ref';
 import { type OccurrenceRules } from '@/features/checks/checks.types';
 import { ChecksPanel } from '@/features/checks/components/ChecksPanel';
-import { useRepeatedWordHighlights } from '@/features/checks/hooks/useRepeatedWordHighlights';
-import { useRepeatedWordsCheck } from '@/features/checks/hooks/useRepeatedWordsCheck';
-import { useResolvedFindings } from '@/features/checks/hooks/useResolvedFindings';
-import { useSuppressions } from '@/features/checks/hooks/useSuppressions';
-import { useFeatureFlag, useFeatureFlags } from '@/features/flags';
+import { useDraftChecks } from '@/features/checks/hooks/useDraftChecks';
+import { useFeatureFlags } from '@/features/flags';
 import { isPostPeerStage, useProjectWorkflow } from '@/features/projects/hooks/useProjectWorkflow';
 import { type BibleVerse } from '@/features/resources/hooks/hooks';
 import { useReferenceChapterTexts } from '@/features/resources/hooks/useReferenceChapterTexts';
 import { isValidHeadingText } from '@/features/rte/lib/heading-markers';
-import {
-  NO_REPEATED_WORDS,
-  RepeatedWordsContext,
-  type RepeatedWordsContextValue,
-} from '@/features/rte/lib/repeated-words-context';
+import { RepeatedWordsContext } from '@/features/rte/lib/repeated-words-context';
 import {
   RecordedNoticeDialog,
   ServerTtsEngine,
@@ -94,13 +87,6 @@ const DraftingChapterView = lazy(() =>
   import('./DraftingChapterView').then(module => ({ default: module.DraftingChapterView }))
 );
 
-/**
- * Stable empty snapshot for renders before the first check result settles —
- * a module-level constant so the `ChecksPanel` prop reference doesn't change
- * (and re-render) on every DraftingUI render. FindingRow falls back to
- * `finding.surf` on a miss, so "empty" is always safe.
- */
-const EMPTY_VERSE_TEXT_SNAPSHOT: ReadonlyMap<string, string> = new Map<string, string>();
 const EMPTY_BIBLE_VERSES: BibleVerse[] = [];
 
 const BIBLES_RESOURCE: ResourceName = { id: 'Bibles', name: 'Bibles' };
@@ -179,6 +165,7 @@ export const DraftingUI: React.FC<DraftingUIProps> = ({
   // layer 2). Held here so they ride the existing debounced editor-state save
   // — the single writer for the blob (§7.1).
   const [occurrenceRules, setOccurrenceRules] = useState<OccurrenceRules>({});
+  const [occurrenceReady, setOccurrenceReady] = useState(false);
   // Increments on every successful verse auto-save; part of the check query key
   // so the check re-fires exactly on the auto-save event (W3, card #172).
   const [saveCounter, setSaveCounter] = useState(0);
@@ -356,7 +343,6 @@ export const DraftingUI: React.FC<DraftingUIProps> = ({
 
   // Feature gates are resolved before pericope loading so an open Assistant can request the
   // complete canonical group even while the drafting surface remains in verse mode.
-  const checksEnabled = useFeatureFlag('repeatedWordCheck');
   const ttsEnabled = useAudioEnabled();
   const { features: featureFlags, overrides: flagOverrides } = useFeatureFlags();
   const assistantEnabled = featureFlags.assistant;
@@ -464,99 +450,19 @@ export const DraftingUI: React.FC<DraftingUIProps> = ({
     enabled: isPericopeMode,
   });
 
-  // --- Repeated Word Check wiring (Phase 4, §6.2/§6.6, W3/W10/W11) ----------
-
-  // The single writer for the occurrence-rule map: `useSuppressions` does the
-  // read-modify-write and hands the next full map back here; updating state
-  // makes it ride the existing debounced editor-state save (one writer, §7.1).
-  const saveOccurrenceRules = useCallback((next: OccurrenceRules) => {
-    setOccurrenceRules(next);
-  }, []);
-
-  const {
-    occurrenceRules: liveOccurrenceRules,
-    globalRules,
-    globalIgnoresAvailable,
-    settingsProbeResolved,
-    ignoreHere,
-    ignoreEverywhere,
-    undoOccurrence,
-    stopIgnoringEverywhere,
-    // Gate the once-per-session `GET /self/settings` probe on the same feature
-    // flag as the check query: when the Repeated Word Check is off (or still
-    // loading / errored — fail-closed) the Checks UI is hidden, so there is no
-    // reason to fetch user settings for it (W2, feature-flags proposal D5/D7).
-  } = useSuppressions({ occurrenceRules, saveOccurrenceRules, enabled: checksEnabled });
-
-  // What the translator currently sees is what gets checked (§6.2) — feed the
-  // live drafting verses, not a refetch.
-  const checkVerses = verses.map(v => ({ verseNumber: v.verseNumber, content: v.content }));
-  const hasContent = checkVerses.some(v => v.content.trim() !== '');
-
-  const checkQuery = useRepeatedWordsCheck({
+  const checks = useDraftChecks({
     projectItem,
-    verses: checkVerses,
+    userId: userdetail.id,
+    verses,
     saveCounter,
-    // Wait for the settings probe so the first render is cascade-correct, and
-    // never run in read-only `/view` or when the chapter is empty (W10/§9.1).
-    // Also gate on the feature flag: when the Repeated Word Check is off (or
-    // still loading / errored — fail-closed) we suppress the query entirely so
-    // no known-failing POST to /ai/tools/... fires in environments where
-    // fluent-ai isn't wired (feature-flags proposal D5/D7).
-    enabled: checksEnabled && !readOnly && hasContent && settingsProbeResolved,
+    readOnly,
+    occurrenceReady,
+    legacyEnabled: featureFlags.repeatedWordCheck,
+    repeatedWordsOverride: flagOverrides.repeatedWordCheck,
+    occurrenceRules,
+    saveOccurrenceRules: setOccurrenceRules,
   });
-
-  const resolved = useResolvedFindings({
-    findings: checkQuery.data?.result?.findings ?? [],
-    occurrenceRules: liveOccurrenceRules,
-    globalRules,
-  });
-
-  // As-checked verse-text snapshot, hydrated onto the settled check result by
-  // useRepeatedWordsCheck (NOT derived from live `verses` — the findings'
-  // offsets are relative to the text as it was checked, so the two must travel
-  // together and update only when a new result arrives). `checkQuery.data` is
-  // referentially stable per settled result, so this reference only changes
-  // when new findings do.
-  const verseTextBySntId = checkQuery.data?.verseTextBySntId ?? EMPTY_VERSE_TEXT_SNAPSHOT;
-
-  // The same findings and cascade as the panel, as words for the rich text editors to underline
-  // (#651). Read-only views never run the check, so they have nothing to underline.
-  const repeatedWordHighlights = useRepeatedWordHighlights(
-    resolved,
-    verseTextBySntId,
-    projectItem.bookCode,
-    projectItem.chapterNumber
-  );
-  // Their right-click menu offers the panel's own fixes (#652).
-  const repeatedWords = useMemo<RepeatedWordsContextValue>(
-    () =>
-      checksEnabled && !readOnly
-        ? {
-            highlights: repeatedWordHighlights,
-            actions: {
-              ignoreHere,
-              ignoreEverywhere,
-              canIgnoreEverywhere: globalIgnoresAvailable,
-            },
-          }
-        : NO_REPEATED_WORDS,
-    [
-      checksEnabled,
-      readOnly,
-      repeatedWordHighlights,
-      ignoreHere,
-      ignoreEverywhere,
-      globalIgnoresAvailable,
-    ]
-  );
-
-  // Active-finding count drives both notification dots; computed once here and
-  // threaded to the tab and the closed-panel toggle button (S5, §6.4). When the
-  // Checks feature is disabled it is forced to 0 so neither dot can flash while
-  // the flag is resolving (the query is already suppressed above; this guards
-  // the count explicitly).
-  const activeFindingsCount = checksEnabled ? resolved.active.length : 0;
+  const { enabled: checksEnabled, activeCount: activeFindingsCount, repeatedWords } = checks;
 
   // When the Checks tab is hidden (feature off), a persisted `activeLeftTab ===
   // 'checks'` must not strand the panel on an empty/absent tab — fall back to
@@ -618,6 +524,7 @@ export const DraftingUI: React.FC<DraftingUIProps> = ({
     setShowResources(false);
     setActiveLeftTab('resources');
     setOccurrenceRules({});
+    setOccurrenceReady(false);
     isInitializedRef.current = false;
     lastSavedStateRef.current = null;
     userTouchedVersesRef.current.clear();
@@ -671,6 +578,7 @@ export const DraftingUI: React.FC<DraftingUIProps> = ({
     }
 
     isInitializedRef.current = true;
+    setOccurrenceReady(true);
   }, [
     isFetched,
     savedResourceState,
@@ -1481,14 +1389,9 @@ export const DraftingUI: React.FC<DraftingUIProps> = ({
             }
             checksContent={
               <ChecksPanel
-                globalIgnoresAvailable={globalIgnoresAvailable}
-                isError={checkQuery.isError}
-                resolved={resolved}
-                verseTextBySntId={verseTextBySntId}
-                onIgnoreEverywhere={ignoreEverywhere}
-                onIgnoreHere={ignoreHere}
-                onStopIgnoringEverywhere={stopIgnoringEverywhere}
-                onUndo={undoOccurrence}
+                {...checks.panel}
+                minimumSeverity={checks.severity.value}
+                onMinimumSeverity={checks.severity.setValue}
               />
             }
             clearBibleRef={clearBibleRef}

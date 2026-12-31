@@ -41,7 +41,7 @@ export const FeatureFlagsDiagnostics: React.FC = () => {
   const { features, published, isLoading, isError, query } = useFeatureFlags();
   const { overrides, setOverride, clearAll, count } = useFlagOverrides();
 
-  const checks = useCheckSelection();
+  const checks = useCheckSelection(features.repeatedWordCheck, overrides.repeatedWordCheck);
 
   // Enumerate whatever the effective map contains rather than a hard-coded list,
   // so a flag added later (API + `FeatureName`) appears here automatically with
