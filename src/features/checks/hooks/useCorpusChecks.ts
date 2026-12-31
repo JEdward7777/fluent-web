@@ -4,7 +4,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import type { ProjectItem } from '@/lib/types';
 
-import { postCorpusChecks, type CorpusRequest } from '../corpus-checks';
+import {
+  CorpusCheckError,
+  postCorpusChecks,
+  type CorpusRequest,
+  type CorpusRetry,
+} from '../corpus-checks';
 import { CheckRequestError, checkRetryDelay, shouldRetryChecks } from '../passage-checks';
 
 let visits = 0;
@@ -13,6 +18,7 @@ interface Refresh {
   identity: string;
   request: CorpusRequest;
   controller: AbortController;
+  retry?: CorpusRetry;
 }
 
 export function corpusRefreshTime(
@@ -127,9 +133,15 @@ export function useCorpusChecks({
   }, [available, refetch, saveCounter]);
 
   const refresh = useMutation({
-    mutationFn: ({ request, controller }: Refresh) => {
+    mutationFn: async (attempt: Refresh) => {
+      const { request, controller, retry } = attempt;
       controller.signal.throwIfAborted();
-      return postCorpusChecks(request, controller.signal);
+      try {
+        return await postCorpusChecks(retry ? { ...request, retry } : request, controller.signal);
+      } catch (error) {
+        if (error instanceof CorpusCheckError && error.retry) attempt.retry = error.retry;
+        throw error;
+      }
     },
     retry: shouldRetryChecks,
     retryDelay: checkRetryDelay,

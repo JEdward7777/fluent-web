@@ -160,3 +160,39 @@ describe('project corpus scheduling', () => {
     expect(hook.result.current.panel).toBeUndefined();
   });
 });
+
+it('carries a contended manual refresh observation only on retries', async () => {
+  const requests: CorpusRequest[] = [];
+  const observation = { batch_key: 'preview-batch', completed_at: null };
+  const preview = { ...scanned, preview: scanned.published, published: null };
+  server.use(
+    http.post(url, async ({ request }) => {
+      const body = (await request.json()) as CorpusRequest;
+      if (body.action === 'manual') {
+        requests.push(body);
+        if (requests.length === 1) {
+          return HttpResponse.json(
+            { retry: observation },
+            { status: 503, headers: { 'Retry-After': '1' } }
+          );
+        }
+        return HttpResponse.json(preview);
+      }
+      return HttpResponse.json(requests.length > 1 ? preview : initial);
+    })
+  );
+  const hook = setup({ ...props, defaults: [] });
+  await act(() => {
+    hook.result.current.panel?.refresh();
+  });
+  await waitFor(() => expect(hook.result.current.panel?.completedAt).toBe(completed), {
+    timeout: 3000,
+  });
+  expect(requests.map(request => request.retry)).toEqual([undefined, observation]);
+
+  await act(() => {
+    hook.result.current.panel?.refresh();
+  });
+  await waitFor(() => expect(requests).toHaveLength(3));
+  expect(requests[2].retry).toBeUndefined();
+});

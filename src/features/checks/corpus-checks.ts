@@ -31,11 +31,30 @@ const corpusResponseSchema = z.object({
   }),
 });
 
+const retrySchema = z.object({
+  batch_key: z.string().min(1),
+  completed_at: z.string().datetime({ offset: true }).nullable(),
+});
+const busyResponseSchema = z.object({ retry: retrySchema.optional() });
+
+export type CorpusRetry = z.infer<typeof retrySchema>;
+
+export class CorpusCheckError extends CheckRequestError {
+  constructor(
+    status: number,
+    retryAfter: number,
+    public readonly retry?: CorpusRetry
+  ) {
+    super(status, retryAfter);
+  }
+}
+
 export interface CorpusRequest {
   project_unit_id: number;
   chapter_assignment_id: number;
   checks: readonly string[];
   action: 'read' | 'automatic' | 'manual';
+  retry?: CorpusRetry;
 }
 
 type CorpusChapter = z.infer<typeof chapterSchema>;
@@ -82,7 +101,14 @@ export async function postCorpusChecks(request: CorpusRequest, signal: AbortSign
     body: JSON.stringify(request),
   });
   if (!response.ok) {
-    throw new CheckRequestError(response.status, retryAfterMs(response.headers.get('Retry-After')));
+    const busy =
+      response.status === 503 &&
+      busyResponseSchema.safeParse(await response.json().catch(() => null));
+    throw new CorpusCheckError(
+      response.status,
+      retryAfterMs(response.headers.get('Retry-After')),
+      busy && busy.success ? busy.data.retry : undefined
+    );
   }
   const { published, preview, automatic } = corpusResponseSchema.parse(await response.json());
   const [checkedPublished, checkedPreview] = await Promise.all([
