@@ -92,6 +92,12 @@ describe.each(['verse', 'check'] as const)('%s layout', layout => {
     await waitFor(() => expect(screen.queryByTestId('ignored-section')).not.toBeInTheDocument());
     expect(screen.getAllByTestId('finding-row')).toHaveLength(3);
 
+    await user.click(screen.getAllByRole('button', { name: 'Stop ignoring in project' })[0]);
+    expect(
+      screen.queryByRole('button', { name: 'Stop ignoring in project' })
+    ).not.toBeInTheDocument();
+    expect(screen.getAllByTestId('finding-row')).toHaveLength(3);
+
     await user.click(screen.getAllByRole('button', { name: 'Ignore Everywhere' })[0]);
     await user.click(
       within(screen.getByRole('dialog')).getByRole('button', { name: 'Ignore Everywhere' })

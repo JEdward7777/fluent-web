@@ -119,9 +119,9 @@ export function PassageFinding({
         </div>
       )}
       {reason && <p className='mt-1 text-xs'>{ignoredScope[reason]}</p>}
-      {canIgnore &&
-        (reason ? (
-          <div className='mt-2 flex flex-wrap gap-2'>
+      {canIgnore && (
+        <div className='mt-2 flex flex-wrap gap-2'>
+          {reason ? (
             <Button
               size='sm'
               title='Restore exact matches in this verse'
@@ -131,20 +131,8 @@ export function PassageFinding({
             >
               Undo Ignore
             </Button>
-            {ignore.hasProjectRule && (
-              <Button
-                size='sm'
-                type='button'
-                variant='outline'
-                onClick={() => onIgnore(row, 'stop_ignoring_project')}
-              >
-                Stop ignoring in project
-              </Button>
-            )}
-          </div>
-        ) : (
-          <>
-            <div className='mt-2 flex flex-wrap gap-2'>
+          ) : (
+            <>
               <Button
                 size='sm'
                 title='Ignore exact matches in this verse'
@@ -166,35 +154,46 @@ export function PassageFinding({
                   Ignore Everywhere
                 </Button>
               )}
-            </div>
-            {projectName && (
-              <IgnoreEverywhereDialog
-                description={
-                  <>
-                    Ignore exact matches of{' '}
-                    <strong className='whitespace-pre-wrap'>
-                      “
-                      {visible(finding.orig).replace(
-                        /[\p{White_Space}\p{Cc}\p{Cf}]/gu,
-                        character => `‹${unicode(character)}›`
-                      )}
-                      ”
-                    </strong>{' '}
-                    for <strong>{finding.check}</strong> throughout <strong>{projectName}</strong>.
-                    This rule applies only to you.
-                  </>
-                }
-                open={confirmOpen}
-                onCloseAutoFocus={event => {
-                  event.preventDefault();
-                  (trigger.current ?? panel.current)?.focus();
-                }}
-                onConfirm={() => onIgnore(row, 'ignore_project')}
-                onOpenChange={setConfirmOpen}
-              />
-            )}
-          </>
-        ))}
+            </>
+          )}
+          {ignore?.hasProjectRule && (
+            <Button
+              size='sm'
+              type='button'
+              variant='outline'
+              onClick={() => onIgnore(row, 'stop_ignoring_project')}
+            >
+              Stop ignoring in project
+            </Button>
+          )}
+        </div>
+      )}
+      {canIgnore && !reason && projectName && (
+        <IgnoreEverywhereDialog
+          description={
+            <>
+              Ignore exact matches of{' '}
+              <strong className='whitespace-pre-wrap'>
+                “
+                {visible(finding.orig).replace(
+                  /[\p{White_Space}\p{Cc}\p{Cf}]/gu,
+                  character => `‹${unicode(character)}›`
+                )}
+                ”
+              </strong>{' '}
+              for <strong>{finding.check}</strong> throughout <strong>{projectName}</strong>. This
+              rule applies only to you.
+            </>
+          }
+          open={confirmOpen}
+          onCloseAutoFocus={event => {
+            event.preventDefault();
+            (trigger.current ?? panel.current)?.focus();
+          }}
+          onConfirm={() => onIgnore(row, 'ignore_project')}
+          onOpenChange={setConfirmOpen}
+        />
+      )}
     </div>
   );
 }
