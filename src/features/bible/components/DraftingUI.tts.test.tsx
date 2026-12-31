@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DraftingUI } from '@/features/bible/components/DraftingUI';
 import type { PericopeContextChapter } from '@/features/bible/hooks/usePericopeContext';
+import type * as RepeatedWordsCheckModule from '@/features/checks/hooks/useRepeatedWordsCheck';
 import type * as TtsFeature from '@/features/tts';
 import { PlaybackRegistryProvider, usePlaybackRegistry } from '@/features/tts';
 import type * as AudioModule from '@/features/tts/lib/audioElement';
@@ -119,7 +120,7 @@ vi.mock('@/features/checks/hooks/useSuppressions', () => ({
 }));
 
 vi.mock('@/features/checks/hooks/useRepeatedWordsCheck', async importOriginal => ({
-  ...(await importOriginal<typeof import('@/features/checks/hooks/useRepeatedWordsCheck')>()),
+  ...(await importOriginal<typeof RepeatedWordsCheckModule>()),
   useRepeatedWordsCheck: () => ({ data: undefined, isError: false }),
 }));
 

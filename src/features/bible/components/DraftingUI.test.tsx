@@ -10,6 +10,7 @@ import { DisplayModeToggle } from '@/components/DisplayModeToggle';
 import { DraftingUI } from '@/features/bible/components/DraftingUI';
 import type { AiHeadingSuggestion } from '@/features/bible/hooks/useAiSuggestions';
 import type { SavePayload } from '@/features/bible/hooks/useBibleTextDebounce';
+import type * as RepeatedWordsCheckModule from '@/features/checks/hooks/useRepeatedWordsCheck';
 import type * as ResourcePanelModule from '@/features/resources/components/ResourcePanel';
 import { PlaybackRegistryProvider } from '@/features/tts';
 import { config } from '@/lib/config';
@@ -204,7 +205,7 @@ vi.mock('@/features/checks/hooks/useSuppressions', () => ({
 }));
 
 vi.mock('@/features/checks/hooks/useRepeatedWordsCheck', async importOriginal => ({
-  ...(await importOriginal<typeof import('@/features/checks/hooks/useRepeatedWordsCheck')>()),
+  ...(await importOriginal<typeof RepeatedWordsCheckModule>()),
   useRepeatedWordsCheck: () => ({ data: undefined, isError: false }),
 }));
 

@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Toaster } from '@/components/ui/sonner';
 import { DraftingUI } from '@/features/bible/components/DraftingUI';
+import type * as RepeatedWordsCheckModule from '@/features/checks/hooks/useRepeatedWordsCheck';
 import { clearFlagOverrides, refreshFlagOverrides, setFlagOverride } from '@/features/flags';
 import { PlaybackRegistryProvider } from '@/features/tts';
 import { config } from '@/lib/config';
@@ -98,7 +99,7 @@ vi.mock('@/features/checks/hooks/useSuppressions', () => ({
 }));
 
 vi.mock('@/features/checks/hooks/useRepeatedWordsCheck', async importOriginal => ({
-  ...(await importOriginal<typeof import('@/features/checks/hooks/useRepeatedWordsCheck')>()),
+  ...(await importOriginal<typeof RepeatedWordsCheckModule>()),
   useRepeatedWordsCheck: () => ({ data: undefined, isError: false }),
 }));
 
