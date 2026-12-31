@@ -269,3 +269,28 @@ it.each([-30_000, 30_000])(
     }
   }
 );
+
+it('remembers opening Checks while the first status read is pending', async () => {
+  const firstRead = defer();
+  const reads = vi.fn();
+  const scans = vi.fn();
+  server.use(
+    http.post(url, async ({ request }) => {
+      const { action } = (await request.json()) as CorpusRequest;
+      if (action === 'automatic') {
+        scans();
+        return HttpResponse.json(scanned);
+      }
+      reads();
+      await firstRead.promise;
+      return HttpResponse.json(scans.mock.calls.length ? scanned : initial);
+    })
+  );
+  const hook = setup();
+  await waitFor(() => expect(reads).toHaveBeenCalledTimes(1));
+  hook.rerender({ ...props, checksOpen: true });
+  hook.rerender({ ...props, checksOpen: false });
+  expect(scans).not.toHaveBeenCalled();
+  firstRead.release();
+  await waitFor(() => expect(scans).toHaveBeenCalledTimes(1));
+});

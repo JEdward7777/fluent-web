@@ -54,6 +54,7 @@ export function useCorpusChecks({
   saveCounter: number;
 }) {
   const [visit] = useState(() => ++visits);
+  const [hasOpenedChecks, setHasOpenedChecks] = useState(checksOpen);
   const selectedKey = [...selected].sort().join(',');
   const defaultsKey = [...defaults].sort().join(',');
   const preview =
@@ -147,6 +148,10 @@ export function useCorpusChecks({
     if (available && saveCounter > 0) void reread();
   }, [available, reread, saveCounter]);
 
+  useEffect(() => {
+    if (checksOpen) setHasOpenedChecks(true);
+  }, [checksOpen]);
+
   const refresh = useMutation({
     mutationFn: async (attempt: Refresh) => {
       const { request, controller, retry } = attempt;
@@ -194,7 +199,7 @@ export function useCorpusChecks({
   const { mutate } = refresh;
   const dueAt = data?.automatic.due_at;
   const hasPublished = Boolean(data?.published);
-  const canTriggerInitial = checksOpen || saveCounter > 0;
+  const canTriggerInitial = hasOpenedChecks || saveCounter > 0;
   useEffect(() => {
     if (!available || !dueAt || !statusRead) {
       schedule.current = undefined;
