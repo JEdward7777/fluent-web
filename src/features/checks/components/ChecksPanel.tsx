@@ -17,12 +17,17 @@ import { checkHeading, type PassageFindingRow } from '../passage-findings';
 import { FindingRow } from './FindingRow';
 import { PassageFinding } from './PassageFinding';
 
+import type { IgnoreAction, ResolveCheckIgnore } from '../check-ignores';
 import type { ResolvedFinding, ResolvedFindings } from '../checks.types';
 
 export interface ChecksPanelProps {
   resolved: ResolvedFindings;
   selectors?: readonly string[];
   passageRows?: readonly PassageFindingRow[];
+  ignoredPassageRows?: readonly PassageFindingRow[];
+  resolvePassageIgnore?: ResolveCheckIgnore;
+  onPassageIgnore?: (row: PassageFindingRow, action: IgnoreAction) => void;
+  checkProjectName?: string;
   verseTextBySntId: ReadonlyMap<string, string>;
   isError: boolean;
   isPending?: boolean;
@@ -49,7 +54,7 @@ const rowSelector = (entry: Row) =>
   entry.kind === 'repeated' ? REPEATED_WORDS_SELECTOR : entry.row.finding.selector;
 const rowCheck = (entry: Row) =>
   entry.kind === 'repeated' ? 'Repeated Words' : checkHeading(entry.row.finding.check);
-const group = <T,>(items: readonly T[], key: (item: T) => string) => {
+const group = <T,>(items: readonly T[], key: (item: T) => string): Map<string, T[]> => {
   const groups = new Map<string, T[]>();
   for (const item of items) {
     const id = key(item);
@@ -98,8 +103,11 @@ function FindingGroups({
                       ) : (
                         <PassageFinding
                           key={entry.row.key}
+                          ignore={props.resolvePassageIgnore?.(entry.row.finding)}
+                          projectName={props.checkProjectName}
                           row={entry.row}
                           onCorrect={props.onCorrect}
+                          onIgnore={props.onPassageIgnore}
                         />
                       )
                     )}
@@ -118,6 +126,7 @@ export function ChecksPanel(props: ChecksPanelProps) {
   const {
     resolved,
     passageRows = [],
+    ignoredPassageRows = [],
     isError,
     isPending,
     minimumSeverity,
@@ -130,7 +139,10 @@ export function ChecksPanel(props: ChecksPanelProps) {
     ...resolved.active.map(row => ({ kind: 'repeated' as const, row })),
     ...passageRows.map(row => ({ kind: 'passage' as const, row })),
   ];
-  const inactive: Row[] = resolved.inactive.map(row => ({ kind: 'repeated', row }));
+  const inactive: Row[] = [
+    ...resolved.inactive.map(row => ({ kind: 'repeated' as const, row })),
+    ...ignoredPassageRows.map(row => ({ kind: 'passage' as const, row })),
+  ];
   const showingIgnored = showIgnored && inactive.length > 0;
 
   return (

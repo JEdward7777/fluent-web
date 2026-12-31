@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -10,6 +12,7 @@ import {
 
 export interface IgnoreEverywhereDialogProps {
   open: boolean;
+  description?: ReactNode;
   onOpenChange: (open: boolean) => void;
   /** Called only when the translator confirms; Cancel just closes the dialog. */
   onConfirm: () => void;
@@ -26,6 +29,7 @@ export interface IgnoreEverywhereDialogProps {
  */
 export const IgnoreEverywhereDialog: React.FC<IgnoreEverywhereDialogProps> = ({
   open,
+  description = 'Fluent will not flag this word pair again across all your projects. Are you sure?',
   onOpenChange,
   onConfirm,
   onCloseAutoFocus,
@@ -34,9 +38,7 @@ export const IgnoreEverywhereDialog: React.FC<IgnoreEverywhereDialogProps> = ({
     <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
       <DialogHeader>
         <DialogTitle>Ignore everywhere?</DialogTitle>
-        <DialogDescription>
-          Fluent will not flag this word pair again across all your projects. Are you sure?
-        </DialogDescription>
+        <DialogDescription>{description}</DialogDescription>
       </DialogHeader>
       <DialogFooter>
         <Button type='button' variant='outline' onClick={() => onOpenChange(false)}>

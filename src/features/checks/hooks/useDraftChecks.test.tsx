@@ -54,6 +54,9 @@ const response = (findings: CheckFinding[]) =>
   });
 function configWithPassageChecks() {
   server.use(
+    http.post(`${url}/ai/tools/greek-room/ignores/query`, () =>
+      HttpResponse.json({ revision: 0, rules: [] })
+    ),
     http.get(`${url}/config/checks`, () =>
       HttpResponse.json({
         checks: [REPEATED_WORDS_SELECTOR, punctuation].map(selector => ({
@@ -107,7 +110,7 @@ function setup(initialProps: Parameters<typeof useDraftChecks>[0]) {
     },
     { wrapper, initialProps }
   );
-  return { ...hook, renders };
+  return { ...hook, client, renders };
 }
 
 afterEach(() => localStorage.clear());
@@ -247,3 +250,117 @@ it('keeps tracking legacy pairs after an edit when the settings route is unsuppo
   expect(result.current.panel.resolved.active).toHaveLength(1);
   expect(result.current.panel.isError).toBe(false);
 });
+
+it('holds cached findings until the exact project rules arrive, without flashing rows, overlays or the dot', async () => {
+  configWithPassageChecks();
+  let releaseRules = () => {};
+  const hold = new Promise<void>(resolve => {
+    releaseRules = resolve;
+  });
+  let posts = 0;
+  server.use(
+    http.post(`${url}/ai/tools/greek-room/ignores/query`, async () => {
+      await hold;
+      return HttpResponse.json({
+        revision: 1,
+        rules: [{ check: delimiter.check, orig: delimiter.orig, snt_id: null, verdict: 'ignore' }],
+      });
+    }),
+    http.get(`${url}/self/settings`, () => HttpResponse.json({ settings: null })),
+    http.post(`${url}/ai/tools/greek-room/checks`, () => {
+      posts++;
+      return response([delimiter]);
+    })
+  );
+  const { result, renders } = setup(props);
+  await waitFor(() => expect(posts).toBe(1));
+  expect(result.current.panel.isPending).toBe(true);
+  releaseRules();
+  await waitFor(() => expect(result.current.panel.ignoredPassageRows).toHaveLength(1));
+  expect(renders.every(({ active, rows, underlines }) => active + rows + underlines === 0)).toBe(
+    true
+  );
+});
+
+it.each([false, true])(
+  'restores all exact matches subject to severity, even with a legitimate default (%s)',
+  async legitimate => {
+    configWithPassageChecks();
+    const second = {
+      ...delimiter,
+      legitimate,
+      severity: 0.4,
+      span: [[6, 7]] as CheckFinding['span'],
+    };
+    const distinct = { ...delimiter, orig: '"', span: [[7, 8]] as CheckFinding['span'] };
+    const verses = [initialVerses[0], { verseNumber: 2, content: 'close””"' }];
+    let posts = 0;
+    let writes = 0;
+    server.use(
+      http.get(`${url}/self/settings`, () => HttpResponse.json({ settings: null })),
+      http.post(`${url}/ai/tools/greek-room/checks`, () => {
+        posts++;
+        return response([delimiter, second, distinct]);
+      }),
+      http.patch(`${url}/ai/tools/greek-room/ignores`, async ({ request }) => {
+        writes++;
+        const body = await request.json();
+        expect(body).toMatchObject({
+          project_unit_id: projectItem.projectUnitId,
+          check: delimiter.check,
+          orig: delimiter.orig,
+          snt_id: delimiter.snt_id,
+        });
+        if (writes === 2) expect(body).toMatchObject({ action: 'undo_verse', legitimate });
+        return HttpResponse.json({
+          revision: writes,
+          rules:
+            writes === 1 || legitimate
+              ? [
+                  {
+                    check: delimiter.check,
+                    orig: delimiter.orig,
+                    snt_id: delimiter.snt_id,
+                    verdict: writes === 1 ? 'ignore' : 'surface',
+                  },
+                ]
+              : [],
+        });
+      })
+    );
+
+    const { result, rerender, client } = setup({ ...props, verses });
+    await waitFor(() => expect(result.current.activeCount).toBe(legitimate ? 2 : 3));
+    const savedRow = result.current.panel.passageRows[0];
+    rerender({ ...props, verses: [verses[0], { verseNumber: 2, content: 'edit' }] });
+    act(() => result.current.panel.onPassageIgnore(savedRow, 'ignore_project'));
+    expect(writes).toBe(0);
+    rerender({ ...props, verses });
+
+    act(() =>
+      result.current.panel.onPassageIgnore(result.current.panel.passageRows[0], 'ignore_verse')
+    );
+    await waitFor(() => expect(result.current.activeCount).toBe(1));
+    expect(result.current.panel.ignoredPassageRows).toHaveLength(2);
+    expect(result.current.repeatedWords.passageHighlights).toHaveLength(1);
+
+    act(() => result.current.severity.setValue(0.5));
+    expect(result.current.panel.ignoredPassageRows).toHaveLength(1);
+    act(() =>
+      result.current.panel.onPassageIgnore(result.current.panel.ignoredPassageRows[0], 'undo_verse')
+    );
+    await waitFor(() => expect(result.current.activeCount).toBe(2));
+    expect(result.current.repeatedWords.passageHighlights).toHaveLength(2);
+    act(() => result.current.severity.setValue(null));
+    expect(result.current.activeCount).toBe(3);
+    expect(result.current.repeatedWords.passageHighlights).toHaveLength(3);
+    await waitFor(() =>
+      expect(
+        client.getQueryData(['check-ignores', props.userId, projectItem.projectId])
+      ).toMatchObject({
+        revision: 2,
+      })
+    );
+    expect(posts).toBe(1);
+  }
+);

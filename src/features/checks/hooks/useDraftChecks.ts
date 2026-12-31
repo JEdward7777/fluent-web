@@ -8,6 +8,7 @@ import type { ProjectItem } from '@/lib/types';
 
 import { matchingVerseTexts, passageHighlights, selectPassageFindings } from '../passage-findings';
 
+import { useCheckIgnores } from './useCheckIgnores';
 import { REPEATED_WORDS_SELECTOR, useCheckSelection } from './useCheckSelection';
 import { useMinimumSeverity } from './useMinimumSeverity';
 import { usePassageChecks } from './usePassageChecks';
@@ -16,8 +17,10 @@ import { buildSntId, type CheckVerseInput, useRepeatedWordsCheck } from './useRe
 import { useResolvedFindings } from './useResolvedFindings';
 import { useSuppressions } from './useSuppressions';
 
+import type { IgnoreAction, IgnoreChange } from '../check-ignores';
 import type { OccurrenceRules } from '../checks.types';
 import type { ApplyPassageCorrection, PassageCorrection } from '../corrections';
+import type { PassageFindingRow } from '../passage-findings';
 
 const EMPTY_TEXTS: ReadonlyMap<string, string> = new Map();
 
@@ -79,6 +82,17 @@ export function useDraftChecks({
     saveCounter,
     enabled: legacyEnabled,
   });
+  const {
+    ready: ignoresReady,
+    resolve: resolvePassageIgnore,
+    change: savePassageIgnore,
+    isPending: ignoresPending,
+    isError: ignoresError,
+  } = useCheckIgnores(
+    userId,
+    projectItem,
+    !readOnly && selection.passage.some(selector => selector !== REPEATED_WORDS_SELECTOR)
+  );
   const passage = usePassageChecks({
     projectItem,
     userId,
@@ -103,8 +117,8 @@ export function useDraftChecks({
   const currentTexts = useMemo(() => matchingVerseTexts(checked, live), [checked, live]);
   const repeatedTexts = selection.legacyRepeatedWords ? checked : currentTexts;
   const { repeated, other } = useMemo(
-    () => selectPassageFindings(passage.data?.result.findings ?? [], checked, severity.value),
-    [checked, passage.data, severity.value]
+    () => selectPassageFindings(passage.data?.result.findings ?? [], checked, null),
+    [checked, passage.data]
   );
   const resolved = useResolvedFindings({
     findings: legacyData?.result?.findings ?? repeated,
@@ -138,12 +152,47 @@ export function useDraftChecks({
     );
     return trackedHighlights.filter(highlight => visiblePairs.has(highlight.occurrenceKey));
   }, [trackedHighlights, visible]);
-  const passageRows = useMemo(
-    () => other.filter(row => currentTexts.has(row.finding.snt_id)),
-    [currentTexts, other]
-  );
+  const passageRows = useMemo(() => {
+    const active: PassageFindingRow[] = [];
+    const ignored: PassageFindingRow[] = [];
+    if (ignoresReady) {
+      for (const row of other) {
+        if (!currentTexts.has(row.finding.snt_id) || row.finding.severity < (severity.value ?? 0)) {
+          continue;
+        }
+        const resolution = resolvePassageIgnore(row.finding);
+        (resolution.reason ? ignored : active).push(row);
+      }
+    }
+    return { active, ignored };
+  }, [currentTexts, other, ignoresReady, resolvePassageIgnore, severity.value]);
+  const changePassageIgnore = (row: PassageFindingRow, action: IgnoreAction) => {
+    const { check, orig, snt_id: sntId } = row.finding;
+    if (!ignoresReady || !check || !orig || row.spans.length === 0) return;
+    if (!passageRows.active.includes(row) && !passageRows.ignored.includes(row)) return;
+    const target = { check, orig };
+    const change: IgnoreChange =
+      action === 'undo_verse'
+        ? {
+            ...target,
+            action,
+            snt_id: sntId,
+            // Undo covers the whole verse identity, including matches below the cutoff.
+            legitimate: other.some(
+              ({ finding }) =>
+                finding.snt_id === sntId &&
+                finding.check === check &&
+                finding.orig === orig &&
+                finding.legitimate === true
+            ),
+          }
+        : action === 'ignore_verse'
+          ? { ...target, action, snt_id: sntId }
+          : { ...target, action };
+    savePassageIgnore(change);
+  };
   const overlays = useMemo(
-    () => passageHighlights(passageRows, projectItem.bookCode, projectItem.chapterNumber),
+    () => passageHighlights(passageRows.active, projectItem.bookCode, projectItem.chapterNumber),
     [passageRows, projectItem.bookCode, projectItem.chapterNumber]
   );
   const correctionTargets = useRef(new Set<ApplyPassageCorrection>());
@@ -187,16 +236,21 @@ export function useDraftChecks({
     enabled: selection.enabled,
     repeatedWords,
     applyInRichEditor,
-    activeCount: visible.active.length + passageRows.length,
+    activeCount: visible.active.length + passageRows.active.length,
     severity,
     panel: {
       resolved: visible,
       selectors: selection.passage,
-      passageRows,
+      passageRows: passageRows.active,
+      ignoredPassageRows: passageRows.ignored,
+      resolvePassageIgnore,
+      onPassageIgnore: changePassageIgnore,
+      checkProjectName: projectItem.projectName,
       globalIgnoresAvailable,
       verseTextBySntId: repeatedTexts,
       isPending:
         passage.isPending ||
+        ignoresPending ||
         (legacyEnabled && legacy.isFetching) ||
         (selection.enabled &&
           !readOnly &&
@@ -206,6 +260,7 @@ export function useDraftChecks({
         suppressionsError ||
         selection.query.isError ||
         passage.isError ||
+        ignoresError ||
         (legacyEnabled && legacy.isError),
       onIgnoreHere: ignoreHere,
       onIgnoreEverywhere: ignoreEverywhere,
