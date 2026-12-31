@@ -1,5 +1,11 @@
 import React from 'react';
 
+import {
+  CHECK_SCOPES,
+  clearCheckOverrides,
+  setCheckOverride,
+  useCheckSelection,
+} from '@/features/checks/hooks/useCheckSelection';
 import { config } from '@/lib/config';
 
 import { type FeatureName, type Features } from './flags.types';
@@ -34,6 +40,8 @@ import { useFlagOverrides } from './useFlagOverrides';
 export const FeatureFlagsDiagnostics: React.FC = () => {
   const { features, published, isLoading, isError, query } = useFeatureFlags();
   const { overrides, setOverride, clearAll, count } = useFlagOverrides();
+
+  const checks = useCheckSelection();
 
   // Enumerate whatever the effective map contains rather than a hard-coded list,
   // so a flag added later (API + `FeatureName`) appears here automatically with
@@ -88,7 +96,10 @@ export const FeatureFlagsDiagnostics: React.FC = () => {
           <button
             className='shrink-0 cursor-pointer font-semibold underline underline-offset-2'
             type='button'
-            onClick={clearAll}
+            onClick={() => {
+              clearAll();
+              clearCheckOverrides();
+            }}
           >
             Reset all to default
           </button>
@@ -140,7 +151,7 @@ export const FeatureFlagsDiagnostics: React.FC = () => {
                   <OverrideControl
                     name={featureName}
                     value={overrides[featureName]}
-                    onChange={setOverride}
+                    onChange={value => setOverride(featureName, value)}
                   />
                 </td>
               </tr>
@@ -149,6 +160,64 @@ export const FeatureFlagsDiagnostics: React.FC = () => {
         </tbody>
       </table>
 
+      {checks.query.isError && <p role='alert'>Could not load check selectors.</p>}
+      {checks.rows.length > 0 && (
+        <section className='mt-8'>
+          <h2 className='text-xl font-bold'>Check selectors</h2>
+          {checks.hasOverrides && count === 0 && (
+            <button
+              className='cursor-pointer underline'
+              type='button'
+              onClick={clearCheckOverrides}
+            >
+              Reset all to default
+            </button>
+          )}
+          {CHECK_SCOPES.map(scope => (
+            <table key={scope} className='mt-4 w-full border-collapse text-sm'>
+              <caption className='text-left font-semibold capitalize'>{scope}</caption>
+              <thead>
+                <tr className='border-b text-left'>
+                  <th>Check</th>
+                  <th>Published</th>
+                  <th>Effective</th>
+                  <th>Local override</th>
+                </tr>
+              </thead>
+              <tbody>
+                {checks.rows
+                  .filter(row => row.scope === scope)
+                  .map(row => (
+                    <tr key={row.selector} className='border-b'>
+                      <td className='max-w-64 py-2 pr-2 font-mono break-all'>{row.selector}</td>
+                      <td>
+                        <StateBadge
+                          enabled={row.published}
+                          testId={`check-published-${row.selector}`}
+                        />
+                      </td>
+                      <td>
+                        <StateBadge
+                          enabled={row.effective}
+                          testId={`check-state-${row.selector}`}
+                        />
+                      </td>
+                      <td>
+                        <OverrideControl
+                          disabled={!row.available}
+                          name={row.selector}
+                          value={row.override}
+                          onChange={value => setCheckOverride(row.selector, value)}
+                        />
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          ))}
+        </section>
+      )}
+
       {entries.length === 0 && !isLoading && (
         <p className='text-muted-foreground mt-4 text-sm'>No feature flags are defined.</p>
       )}
@@ -156,7 +225,10 @@ export const FeatureFlagsDiagnostics: React.FC = () => {
       <button
         className='text-primary mt-6 cursor-pointer text-sm font-semibold underline-offset-2 hover:underline'
         type='button'
-        onClick={() => void query.refetch()}
+        onClick={() => {
+          void query.refetch();
+          void checks.query.refetch();
+        }}
       >
         Refresh
       </button>
@@ -183,10 +255,11 @@ const StateBadge: React.FC<{ enabled: boolean; testId: string }> = ({ enabled, t
  * Native radios so keyboard operation and grouping come for free.
  */
 const OverrideControl: React.FC<{
-  name: FeatureName;
+  name: string;
+  disabled?: boolean;
   value: boolean | undefined;
-  onChange: (name: FeatureName, value: boolean | null) => void;
-}> = ({ name, value, onChange }) => {
+  onChange: (value: boolean | null) => void;
+}> = ({ name, value, onChange, disabled }) => {
   const options: Array<{ label: string; key: string; selected: boolean; next: boolean | null }> = [
     { label: 'Default (from API)', key: 'default', selected: value === undefined, next: null },
     { label: 'Force on', key: 'on', selected: value === true, next: true },
@@ -205,10 +278,11 @@ const OverrideControl: React.FC<{
             checked={option.selected}
             className='cursor-pointer'
             data-testid={`flag-override-${name}-${option.key}`}
+            disabled={disabled}
             name={`flag-override-${name}`}
             type='radio'
             onChange={() => {
-              onChange(name, option.next);
+              onChange(option.next);
             }}
           />
           {option.label}
