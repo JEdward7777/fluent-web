@@ -20,6 +20,7 @@ interface Refresh {
   controller: AbortController;
   resumeRevision: number;
   saveCounter: number;
+  completedAt: string | null | undefined;
   retry?: CorpusRetry;
   dueAt?: string;
 }
@@ -196,9 +197,10 @@ export function useCorpusChecks({
       if (running.current === attempt) running.current = undefined;
     },
   });
-  const { mutate } = refresh;
+  const { mutate, reset } = refresh;
   const dueAt = data?.automatic.due_at;
   const hasPublished = Boolean(data?.published);
+  const publishedCompletion = data?.published?.completed_at ?? (data ? null : undefined);
   const canTriggerInitial = hasOpenedChecks || saveCounter > 0;
   useEffect(() => {
     if (!available || !dueAt || !statusRead) {
@@ -238,6 +240,7 @@ export function useCorpusChecks({
         identity,
         request: { ...readRequest, action: 'automatic' as const },
         dueAt,
+        completedAt: publishedCompletion,
         controller: new AbortController(),
         resumeRevision: resumeRevision.current,
         saveCounter,
@@ -254,6 +257,7 @@ export function useCorpusChecks({
     identity,
     mutate,
     projectId,
+    publishedCompletion,
     readRequest,
     refetch,
     refresh.isPending,
@@ -265,15 +269,24 @@ export function useCorpusChecks({
   const activeRefresh = attempt?.identity === identity ? refresh : undefined;
   const displayRefresh =
     !preview || attempt?.request.action === 'manual' ? activeRefresh : undefined;
-  const accessDenied = [status.error, activeRefresh?.error].some(
+  const selectedBatch = preview ? data?.preview : data?.published;
+  const latestCompletion =
+    attempt?.request.action === 'automatic' ? publishedCompletion : selectedBatch?.completed_at;
+  const completedSinceAttempt = Boolean(
+    latestCompletion &&
+    attempt?.completedAt !== undefined &&
+    latestCompletion !== attempt.completedAt
+  );
+  const obsoleteError = completedSinceAttempt && activeRefresh?.isError;
+  useEffect(() => {
+    if (obsoleteError) reset();
+  }, [obsoleteError, reset]);
+
+  const refreshError = obsoleteError ? null : activeRefresh?.error;
+  const accessDenied = [status.error, refreshError].some(
     error => error instanceof CheckRequestError && [401, 403, 404].includes(error.status)
   );
-  const chapter =
-    available && selected.length && !accessDenied
-      ? preview
-        ? data?.preview
-        : data?.published
-      : null;
+  const chapter = available && selected.length && !accessDenied ? selectedBatch : null;
   return {
     chapter,
     panel:
@@ -285,13 +298,14 @@ export function useCorpusChecks({
               status.isPending ||
               (displayRefresh?.isPending ?? false) ||
               (!preview && (data?.automatic.pending ?? false)),
-            error: status.isError || (displayRefresh?.isError ?? false),
+            error: status.isError || Boolean(displayRefresh && refreshError),
             refreshing: activeRefresh?.isPending ?? false,
             refresh: () => {
               if (running.current) return;
               const attempt: Refresh = {
                 identity,
                 request: { ...readRequest, action: 'manual' as const },
+                completedAt: selectedBatch?.completed_at ?? (data ? null : undefined),
                 controller: new AbortController(),
                 resumeRevision: resumeRevision.current,
                 saveCounter,
